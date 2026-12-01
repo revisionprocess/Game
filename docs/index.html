@@ -86,7 +86,10 @@
   // ====================================================================
   const BALANCE = {
     // --- phases: exactly 10. Goal = own-color spores collected in that phase. Phase 10 is endless. ---
-    phaseGoals: [25, 50, 75, 100, 125, 150, 175, 200, 225],   // phases 1–9
+    phaseGoals: [15, 30, 45, 60, 75, 90, 105, 120, 135],   // phases 1–9 (spore points)
+    finalPhaseTarget: 150,        // Phase 10 shows "GOAL: 150+" but never caps the counter
+    killPoints: 5,                // spore points for each life you take from a rival (not ties, not Boredom/AI kills)
+    moonPoints: 5,                // spore points for collecting the full moon (plus moon.growth length)
     finalPhase: 10,
     // Reaching a goal unlocks ENTER (or the on-screen button) to move on; play continues meanwhile.
 
@@ -96,8 +99,7 @@
     phase1PassiveAI: true,        // Phase 1 rivals never shoot at or hunt the player
 
     // --- between phases ---
-    restoreLivesOnAdvance: true,  // entering a new phase refills your lives to START_LIVES
-    reviveRivalsEachPhase: true,  // eliminated rivals come back with full lives when a new phase starts
+    resetPlayersEachPhase: true,  // every new phase: all four players back to start length, full lives, home corner
     rivalReturnMs: 5000,          // if you knock every rival out, they come back after this long
 
     // --- difficulty: one progression for everyone, driven by the phase ---
@@ -779,8 +781,8 @@
         if (h) heartsEl.style.setProperty('--c', h.pal.main);
         immEl.textContent = imm ? `★ ${imm}` : '';
         counterEl.textContent = String(phaseSpores);
-        goalEl.textContent = finite ? `GOAL: ${settings.goal}` : 'UNLIMITED';
-        counterBox.classList.toggle('ag-met', goalMet);
+        goalEl.textContent = finite ? `GOAL: ${settings.goal}` : `GOAL: ${BALANCE.finalPhaseTarget}+`;
+        counterBox.classList.toggle('ag-met', goalMet || (!finite && phaseSpores >= BALANCE.finalPhaseTarget));
       }
       const showNext = canAdvanceManually();
       if (nextBtn.hidden === showNext) nextBtn.hidden = !showNext;
@@ -876,11 +878,11 @@
           ${roundPickerHTML()}
           <div class="ag-btns" style="margin-bottom:16px"><button class="ag-btn" tabindex="-1" data-act="start">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>
           <ul class="ag-rules">
-            <li><span class="ag-dot" style="background:${p.main}"></span><span><b>Eat ${p.name.toLowerCase()} spores</b> — each one is a point. Other colors shrink you.</span></li>
-            <li><span class="ag-dot" style="background:#ffd23f"></span><span><b>10 phases.</b> Collect ${goals[0]} spores in Phase 1, ${goals[1]} in Phase 2, … ${goals[goals.length - 1]} in Phase ${goals.length}. Then press <b>${touchMode ? 'the PHASE button' : 'ENTER'}</b> to move on — or keep playing. A new phase refills your lives.</span></li>
+            <li><span class="ag-dot" style="background:${p.main}"></span><span><b>Eat ${p.name.toLowerCase()} spores</b> (+1 point). Other colors shrink you. <b>Take a rival's life</b>: +${BALANCE.killPoints}. <b>Full moon</b>: +${BALANCE.moonPoints} and +${BALANCE.moon.growth} length.</span></li>
+            <li><span class="ag-dot" style="background:#ffd23f"></span><span><b>10 phases.</b> Collect ${goals[0]} spores in Phase 1, ${goals[1]} in Phase 2, … ${goals[goals.length - 1]} in Phase ${goals.length}. Then press <b>${touchMode ? 'the PHASE button' : 'ENTER'}</b> to move on — or keep playing. Each phase is a fresh battle: everyone restarts at full lives and starting length.</span></li>
             <li><span class="ag-dot" style="background:#ff6b5c"></span><span><b>Phase 10 is endless:</b> survive as long as you can for the highest score.</span></li>
             <li><span class="ag-dot" style="background:#7a7882"></span><span>The stone ring rises in Phase 2. <b>Boredom</b> storms start in Phase 3 — get out of the circle before it detonates.</span></li>
-            <li><span class="ag-dot" style="background:#fdf6d8"></span><span><b>Full moon</b> in the center: +${BALANCE.moon.growth} length. <b>Golden mushroom</b>: ${Math.round(BALANCE.golden.immunityMs / 1000)}s of immunity.</span></li>
+            <li><span class="ag-dot" style="background:${GOLD.main}"></span><span><b>Golden mushroom</b>: ${Math.round(BALANCE.golden.immunityMs / 1000)}s of immunity. Dots above rivals show their lives.</span></li>
             <li><span class="ag-dot" style="background:#b07cff"></span><span><b>Firing</b> costs 1 segment. <b>Bump a shorter rival</b> to take a life. You can <b>turn around</b> any time.</span></li>
           </ul>
           <div class="ag-keys" style="margin-bottom:0">${controlsText()}</div>`;
@@ -994,13 +996,23 @@
       phaseBannerMs = 2200;
       if (settings.ring && !prevRing) ringPending = true;
       if (settings.bombs.enabled && !prevBombs) bombTimer = BALANCE.bomb.firstDelayMs;
-      const h = humanSnake();
-      if (h && BALANCE.restoreLivesOnAdvance && h.lives > 0) h.lives = START_LIVES;
+      // Fresh battle: everyone back to start length and full lives at their home corner (with the spawn shield).
+      if (BALANCE.resetPlayersEachPhase) {
+        for (const s of snakes) {
+          s.lives = START_LIVES;
+          s.immuneMs = 0;
+          spawnSnake(s, true);
+          ring(s.spawn.x, s.spawn.y, s.pal.main, 0.3, 2.6, 450, 0.2);
+        }
+        for (const sh of shots) sh.active = false;
+        clearBombs();
+        rivalReturnMs = -1;
+        rebuildOcc();
+      }
       if (roundNumber === BALANCE.finalPhase) finalNoticeMs = 5000;
       else if (settings.bombs.enabled && !prevBombs) toast(`Phase ${roundNumber} — Boredom is coming!`, '#c9d0e0');
       else if (settings.ring && !prevRing) toast(`Phase ${roundNumber} — Competition! The ring rises.`, '#ffd23f');
-      else toast(`Phase ${roundNumber} — lives restored`, '#ffd23f');
-      if (BALANCE.reviveRivalsEachPhase) reviveRivals(RESPAWN_DELAY_MS);
+      else toast(`Phase ${roundNumber} — fresh battle!`, '#ffd23f');
       updateHud();
     }
 
@@ -1158,6 +1170,12 @@
       s.lives = Math.max(0, s.lives - 1);
       s.immuneMs = 0;
       s.foldTicks = 0;
+      // Reward the player for a life they took directly (not ties, Boredom, walls or AI-vs-AI)
+      if (killer && killer.isHuman && killer !== s && !s.isHuman && cause !== 'tie collision' && state === 'playing' && s.body.length) {
+        collectScore(BALANCE.killPoints);
+        floatText(s.body[0].x, s.body[0].y - 1, `+${BALANCE.killPoints}`, '#ffd23f');
+        sparkle(s.body[0].x, s.body[0].y, '#ffd23f', 10);
+      }
       // Burst along the body
       for (let i = 0; i < s.body.length; i += 1) {
         const seg = s.body[i];
@@ -1331,7 +1349,7 @@
           sp.active = false;
           if (sp.color === s.color) {
             grow(s, 1);
-            if (s.isHuman) collectScore();
+            if (s.isHuman) collectScore(1);
             sparkle(h.x, h.y, s.pal.light, 8);
             floatText(h.x, h.y - 0.6, '+1', s.pal.light);
           } else {
@@ -1344,6 +1362,7 @@
           powerAvailable = false;
           powerTimer = BALANCE.moon.respawnMs;
           grow(s, BALANCE.moon.growth);
+          if (s.isHuman) { collectScore(BALANCE.moonPoints); floatText(CX + 0.9, CY - 1.4, `+${BALANCE.moonPoints} pts`, '#ffd23f'); }
           sparkle(CX, CY, MOON.light, 26);
           ring(CX, CY, MOON.light, 0.3, 3.5, 550, 0.3);
           floatText(CX, CY - 0.8, `+${BALANCE.moon.growth}`, MOON.light);
@@ -1411,9 +1430,11 @@
     }
 
     // A qualifying (own-color) spore: counts toward this phase's goal and the total score.
-    function collectScore() {
-      if (!Number.isFinite(settings.goal) || phaseSpores < settings.goal) phaseSpores++;   // holds at the goal until you advance
-      totalScore++;
+    // Spore points: own-color spores (+1), rival lives you take (+killPoints), the full moon (+moonPoints).
+    function collectScore(n) {
+      n = n || 1;
+      phaseSpores = Number.isFinite(settings.goal) ? Math.min(settings.goal, phaseSpores + n) : phaseSpores + n;   // holds at the goal until you advance
+      totalScore += n;
       if (!goalMet && phaseSpores >= settings.goal) {
         goalMet = true;
         if (autopilot) { advancePhase(); return; }   // test bot moves straight on
@@ -2406,6 +2427,23 @@
         ctx.beginPath();
         ctx.arc(hx, hy, u * 1.0, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
         ctx.stroke();
+        ctx.restore();
+      }
+
+      // rival lives: one small dot per life, just above the length number
+      if (!s.isHuman && s.lives > 0) {
+        const r = Math.max(1.6, u * 0.13), gap = r * 2.7;
+        const y = hy - u * 1.75;
+        const x0 = hx - (gap * (s.lives - 1)) / 2;
+        ctx.save();
+        ctx.lineWidth = Math.max(1, r * 0.55);
+        ctx.strokeStyle = 'rgba(0,0,0,.8)';
+        ctx.fillStyle = s.pal.main;
+        for (let k = 0; k < s.lives; k++) {
+          ctx.beginPath();
+          ctx.arc(x0 + k * gap, y, r, 0, Math.PI * 2);
+          ctx.fill(); ctx.stroke();
+        }
         ctx.restore();
       }
 

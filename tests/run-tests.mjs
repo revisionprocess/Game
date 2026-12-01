@@ -359,7 +359,7 @@ console.log('\nPhases & Boredom');
   });
   const [r1, r2, r3, r4, r5] = cfg.r;
   console.log('   ', JSON.stringify(cfg.r.map((x) => [x.tick, +x.ai.toFixed(2), x.bombs ? `${x.max}x r${x.rad} every ${x.every / 1000}s cd ${x.cd / 1000}s` : '-'])));
-  check('phase 1: no ring, no bombs, gentlest AI, goal 25', !cfg.ring[0] && !r1.bombs && r1.ai === 0 && r1.tick === 135 && cfg.goal1 === 25, { r1, ring: cfg.ring[0], goal: cfg.goal1 });
+  check('phase 1: no ring, no bombs, gentlest AI, goal 15', !cfg.ring[0] && !r1.bombs && r1.ai === 0 && r1.tick === 135 && cfg.goal1 === 15, { r1, ring: cfg.ring[0], goal: cfg.goal1 });
   check('phase 2: ring returns, still no bombs, slightly harder', cfg.ring[1] && !r2.bombs && r2.ai > r1.ai, r2);
   check('phase 3: Boredom starts with a generous countdown', r3.bombs && r3.cd >= 5000 && r3.max === 1, r3);
   check('phases 4–5 ramp gently (harder, a bit faster)', r4.ai > r3.ai && r5.ai > r4.ai && r4.tick <= r3.tick && r5.tick < r3.tick, { r3, r4, r5 });
@@ -613,7 +613,7 @@ console.log('\nPhases, scoring & power-ups');
     const out = { ring: Array.from(d.OBSTACLE).some(Boolean), round: d.round, counter: document.querySelector('.ag-counter b').textContent, goal: document.querySelector('.ag-counter small').textContent, scoreShown: !!document.querySelector('.ag-score') };
     d.setNoAI(true); d.clearSpores();
     const eat = () => { d.setBody(red, [[5, 15], [4, 15], [3, 15]].concat(red.body.slice(3).map((b) => [b.x, b.y])), 1); d.placeSpore(6, 15, 'red'); d.tick(); };
-    for (let i = 0; i < 24; i++) eat();
+    for (let i = 0; i < 14; i++) eat();
     out.before = { goalMet: d.goalMet, can: d.canAdvance(), spores: d.phaseSpores };
     // wrong-color spores never count
     d.setBody(red, [[5, 15], [4, 15], [3, 15]].concat(red.body.slice(3).map((b) => [b.x, b.y])), 1); d.placeSpore(6, 15, 'blue'); d.tick();
@@ -622,9 +622,9 @@ console.log('\nPhases, scoring & power-ups');
     out.after = { state: d.state, screen: d.screen, spores: d.phaseSpores, score: d.totalScore, goalMet: d.goalMet, notice: document.querySelector('.ag-notice.ag-show')?.innerText.replace(/\s+/g, ' ').trim() };
     return out;
   });
-  check('Phase 1 starts with counter 0 and GOAL: 25 (no separate score display)', p1.round === 1 && p1.counter === '0' && p1.goal === 'GOAL: 25' && !p1.scoreShown && !p1.ring, p1);
-  check('only own-color spores count', p1.wrong.spores === 24 && p1.wrong.score === 24, p1.wrong);
-  check('each spore adds exactly 1 (24 eaten = 24)', p1.before.spores === 24, p1.before);
+  check('Phase 1 starts with counter 0 and GOAL: 15 (no separate score display)', p1.round === 1 && p1.counter === '0' && p1.goal === 'GOAL: 15' && !p1.scoreShown && !p1.ring, p1);
+  check('only own-color spores count', p1.wrong.spores === 14 && p1.wrong.score === 14, p1.wrong);
+  check('each spore adds exactly 1 (14 eaten = 14)', p1.before.spores === 14, p1.before);
   check('ENTER is locked before the goal', !p1.before.goalMet && !p1.before.can, p1.before);
   const indep = await page.evaluate(() => {
     const d = G.debug; const [red, blue] = d.snakes;
@@ -642,24 +642,25 @@ console.log('\nPhases, scoring & power-ups');
   });
   check('losing segments does not reduce the counter', indep.afterShot.len < 6 && indep.afterShot.c === indep.c0, indep);
   check('losing a life does not reduce the counter', indep.afterLife.lives === 2 && indep.afterLife.c === indep.c0, indep);
-  check('counter is independent of length (25 spores, length 3 after respawn)', indep.c0 === 25 && indep.len === 3, indep);
+  check('counter is independent of length (15 points, length 3 after respawn)', indep.c0 === 15 && indep.len === 3, indep);
   // Enter before goal does nothing (test on a fresh phase later); here goal is met:
-  check('reaching 25 shows the bouncing notice and does NOT pause', p1.after.state === 'playing' && p1.after.screen === null && p1.after.goalMet && p1.after.notice === 'PHASE 1 COMPLETE! PRESS ENTER TO ADVANCE', p1.after);
+  check('reaching 15 shows the bouncing notice and does NOT pause', p1.after.state === 'playing' && p1.after.screen === null && p1.after.goalMet && p1.after.notice === 'PHASE 1 COMPLETE! PRESS ENTER TO ADVANCE', p1.after);
   const anim = await page.evaluate(() => getComputedStyle(document.querySelector('.ag-notice')).animationName);
   check('notice bounces', anim === 'ag-bounce', anim);
   await page.screenshot({ path: join(shots, 'phase-complete-notice.png') });
   // keep playing: still phase 1, can keep scoring
-  const keep = await page.evaluate(() => { const d = G.debug; const red = d.snakes[0]; for (let i = 0; i < 5; i++) { d.setBody(red, [[5, 15], [4, 15], [3, 15]].concat(red.body.slice(3).map((b) => [b.x, b.y])), 1); d.placeSpore(6, 15, 'red'); d.tick(); } return { round: d.round, spores: d.phaseSpores, score: d.totalScore, len: red.body.length }; });
-  check('can keep playing; counter holds at the goal', keep.round === 1 && keep.spores === 25 && keep.score === 30, keep);
-  check('counter shows 25 after extra spores', (await page.textContent('.ag-counter b')) === '25');
+  const keep = await page.evaluate(() => { const d = G.debug; const red = d.snakes[0]; const score0 = d.totalScore; for (let i = 0; i < 5; i++) { d.setBody(red, [[5, 15], [4, 15], [3, 15]].concat(red.body.slice(3).map((b) => [b.x, b.y])), 1); d.placeSpore(6, 15, 'red'); d.tick(); } return { round: d.round, spores: d.phaseSpores, gained: d.totalScore - score0, len: red.body.length }; });
+  check('can keep playing; counter holds at the goal (total still counts)', keep.round === 1 && keep.spores === 15 && keep.gained === 5, keep);
+  check('counter shows 15 after extra spores', (await page.textContent('.ag-counter b')) === '15');
   // lose a life, then advance with Enter: lives refill, spores reset, score kept
   await page.evaluate(() => { const d = G.debug; d.snakes[0].lives = 2; });
   await page.keyboard.press('Enter');
-  const adv = await page.evaluate(() => { const d = G.debug; const red = d.snakes[0]; return { round: d.round, spores: d.phaseSpores, score: d.totalScore, lives: red.lives, len: red.body.length, notice: !!document.querySelector('.ag-notice.ag-show'), counter: document.querySelector('.ag-counter b').textContent, goal: document.querySelector('.ag-counter small').textContent, state: d.state }; });
+  const adv = await page.evaluate(() => { const d = G.debug; const red = d.snakes[0]; return { rivals: d.snakes.slice(1).map((s) => s.lives + ':' + s.body.length + ':' + s.state), bombs: d.bombs.filter((b) => b.active).length, round: d.round, spores: d.phaseSpores, score: d.totalScore, lives: red.lives, len: red.body.length, notice: !!document.querySelector('.ag-notice.ag-show'), counter: document.querySelector('.ag-counter b').textContent, goal: document.querySelector('.ag-counter small').textContent, state: d.state }; });
   check('ENTER advances to Phase 2', adv.round === 2 && adv.state === 'playing', adv);
-  check('phase counter resets to 0 with GOAL: 50', adv.spores === 0 && adv.counter === '0' && adv.goal === 'GOAL: 50', adv);
+  check('phase counter resets to 0 with GOAL: 30', adv.spores === 0 && adv.counter === '0' && adv.goal === 'GOAL: 30', adv);
   check('lives restored to the maximum', adv.lives === 4, adv);
-  check('growth carries over and the notice is gone', adv.len === keep.len && !adv.notice, adv);
+  check('new phase resets the player to starting length; notice gone', adv.len === 3 && keep.len > 3 && !adv.notice, adv);
+  check('new phase resets every rival to full lives and starting length', adv.rivals.every((r) => r === '4:3:alive') && adv.bombs === 0, adv);
   await page.keyboard.press('Enter');
   check('ENTER does nothing before the new goal', (await page.evaluate(() => G.debug.round)) === 2);
   const ringUp = await page.evaluate(() => { const d = G.debug; d.setNoAI(false); for (let i = 0; i < 60; i++) d.tick(); let underSnake = false; for (const s of d.snakes) for (const b of s.body) if (d.OBSTACLE[b.y * 41 + b.x]) underSnake = true; return { cells: Array.from(d.OBSTACLE).filter(Boolean).length, mask: Array.from(d.RING_MASK).filter(Boolean).length, underSnake }; });
@@ -678,11 +679,11 @@ console.log('\nPhases, scoring & power-ups');
 
   // goals per phase and the endless final phase
   const goals = await page.evaluate(() => { const d = G.debug; const g = []; for (let r = 1; r <= 12; r++) g.push(d.roundSettings(r).goal); return g.map((x) => (Number.isFinite(x) ? x : 'inf')); });
-  check('phase goals are 25…225, Phase 10 endless, no Phase 11', JSON.stringify(goals) === JSON.stringify([25, 50, 75, 100, 125, 150, 175, 200, 225, 'inf', 'inf', 'inf']), goals);
+  check('phase goals are 15…135, Phase 10 endless, no Phase 11', JSON.stringify(goals) === JSON.stringify([15, 30, 45, 60, 75, 90, 105, 120, 135, 'inf', 'inf', 'inf']), goals);
   const fin = await page.evaluate(() => {
     const d = G.debug; d.chooseColor('red'); d.setRound(9); d.startMatch(); d.skipCountdown();
     const red = d.snakes[0]; red.invMs = 1e9; d.setNoAI(true);
-    for (let i = 0; i < 225; i++) d.collectScore();
+    for (let i = 0; i < 135; i++) d.collectScore();
     d.action('advance');
     const out = { round: d.round, counter: document.querySelector('.ag-counter b').textContent, goal: document.querySelector('.ag-counter small').textContent, notice: document.querySelector('.ag-notice.ag-show')?.innerText.replace(/\s+/g, ' ').trim(), score: d.totalScore };
     for (let i = 0; i < 400; i++) d.collectScore();
@@ -695,10 +696,47 @@ console.log('\nPhases, scoring & power-ups');
     return out;
   });
   check('Phase 10 shows FINAL PHASE / SURVIVE AS LONG AS YOU CAN', fin.round === 10 && fin.notice === 'FINAL PHASE SURVIVE AS LONG AS YOU CAN', fin);
-  check('Phase 10 shows UNLIMITED and keeps counting', fin.counter === '0' && fin.goal === 'UNLIMITED' && fin.unlimited === 400 && fin.counter2 === '400', fin);
+  check('Phase 10 shows GOAL: 150+ and keeps counting past it', fin.counter === '0' && fin.goal === 'GOAL: 150+' && fin.unlimited === 400 && fin.counter2 === '400', fin);
   check('no Phase 11', !fin.can && fin.after === 10, fin);
   check('the final-phase notice is one-time', fin.noticeGone, fin);
   check('Phase 10 keeps intensifying over time', fin.ramp.steps === 3 && fin.ramp.eff1 > fin.ramp.eff0 && fin.ramp.cd1 < fin.ramp.cd0, fin.ramp);
+
+  // elimination rewards: +5 only for lives the player takes
+  const kill = await page.evaluate(() => {
+    const d = G.debug; d.chooseColor('red'); d.setRound(3); d.startMatch(); d.skipCountdown(); d.setNoAI(true);
+    const [red, blue, yellow, green] = d.snakes; d.clearBombs(); d.bombTimer = 1e9; d.clearSpores(); d.goldenTimer = 1e9;
+    red.invMs = 0; blue.invMs = 0; yellow.invMs = 0; green.invMs = 0;
+    const out = {};
+    // longer player rams blue's body -> +5
+    d.setBody(blue, [[10, 22], [11, 22], [12, 22]], 3);
+    d.setBody(red, [[11, 21], [11, 20], [11, 19], [11, 18], [11, 17], [11, 16]], 2);
+    d.tick(); out.bump = d.phaseSpores; out.blueLives = blue.lives;
+    // a second tick must not award the same elimination again
+    d.tick(); out.bumpAgain = d.phaseSpores;
+    // player's shot on a 1-segment rival -> +5
+    d.setBody(red, [[5, 5], [4, 5], [3, 5], [2, 5]], 1); red.shotCd = 0;
+    yellow.lives = 4; d.setBody(yellow, [[9, 5]], 0);
+    d.fire(red); d.setBody(red, [[5, 20], [4, 20], [3, 20]], 1);
+    for (let i = 0; i < 20 && yellow.state === 'alive'; i++) { if (yellow.body.length) { yellow.body[0].x = 9; yellow.body[0].y = 5; d.rebuildOcc(); } d.advance(16.7); }
+    out.shot = d.phaseSpores; out.yellowLives = yellow.lives;
+    // AI-vs-AI and Boredom eliminations give nothing
+    green.lives = 4; green.invMs = 0; d.setBody(green, [[30, 10], [31, 10], [32, 10]], 3);
+    blue.state = 'alive'; blue.lives = 4; blue.invMs = 0; d.setBody(blue, [[31, 9], [31, 8], [31, 7], [31, 6], [31, 5], [31, 4]], 2);
+    d.tick(); out.aiKill = { pts: d.phaseSpores, green: green.lives };
+    d.setBody(green, [[30, 20], [31, 20], [32, 20]], 3); green.invMs = 0; d.spawnBomb(30, 20, 2, 30); d.advance(60);
+    out.bombKill = { pts: d.phaseSpores, green: green.lives };
+    // tie: no reward
+    d.setBody(red, [[5, 15], [4, 15], [3, 15]], 1); red.invMs = 0;
+    yellow.state = 'alive'; yellow.invMs = 0; d.setBody(yellow, [[7, 15], [8, 15], [9, 15]], 3);
+    d.tick(); out.tie = { pts: d.phaseSpores, red: red.lives, yellow: yellow.lives };
+    d.setNoAI(false);
+    return out;
+  });
+  check('taking a rival life by bumping awards +5', kill.bump === 5 && kill.blueLives === 3, kill);
+  check('no duplicate reward for the same elimination', kill.bumpAgain === 5, kill);
+  check('taking a rival life with a shot awards +5', kill.shot === 10 && kill.yellowLives === 3, kill);
+  check('AI-vs-AI and Boredom eliminations give the player nothing', kill.aiKill.pts === 10 && kill.aiKill.green === 3 && kill.bombKill.pts === 10 && kill.bombKill.green === 2, kill);
+  check('ties give no reward', kill.tie.pts === 10 && kill.tie.red < 4 && kill.tie.yellow < 4, kill.tie);
 
   // full moon: +3 at the center, respawns
   const moon = await page.evaluate(() => {
@@ -711,7 +749,7 @@ console.log('\nPhases, scoring & power-ups');
     let t = 0; while (t < d.CONST.POWER_RESPAWN_MS + 500) { d.setBody(red, [[3, 10], [2, 10], [1, 10]], 2); d.advance(250); t += 250; }
     return { len, gone, units, back: d.powerAvailable };
   });
-  check('full moon grants +3 growth (not counted as spores)', moon.len === 6 && moon.gone && moon.units === 0, moon);
+  check('full moon grants +3 length and +5 points', moon.len === 6 && moon.gone && moon.units === 5, moon);
   check('full moon respawns', moon.back, moon);
 
   // golden mushroom: valid random spawns

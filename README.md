@@ -52,7 +52,7 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
 
 | Phase | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Spore goal | 25 | 50 | 75 | 100 | 125 | 150 | 175 | 200 | 225 | endless |
+| Spore goal | 15 | 30 | 45 | 60 | 75 | 90 | 105 | 120 | 135 | 150+ (endless) |
 
 - **Screen layout** (everything sits outside the arena):
   - Top: **PHASE** on the left, **LIVES** (hearts) on the right. A ★ timer appears there while you're immune.
@@ -60,16 +60,19 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
 - **The spore counter** is its own number, separate from your length.
   - Every phase starts it at 0.
   - Each of your own-color spores adds exactly 1.
+  - Taking a rival's life yourself adds **+5** (a bump you win, a shot, or an immune smash). Ties and lives lost to Boredom or to other rivals give nothing.
+  - The full moon adds **+5** (and +3 length).
   - Losing segments or a life never lowers it.
-  - It stops at the goal until you advance. In Phase 10 it keeps counting.
+  - It stops at the goal until you advance. In Phase 10 it keeps counting past 150 (the counter shows **GOAL: 150+**).
 - Your **total score** (every own-color spore in the game) is kept separately and shown on the Game Over screen.
-- Wrong-color spores and the full moon count toward neither.
+- Wrong-color spores count toward neither.
+- **Rival lives** show as small dots in the rival's color above its head, one per life.
 - Reaching the goal **doesn't** move you on and doesn't pause the game. A bouncing **PHASE N COMPLETE! / PRESS ENTER TO ADVANCE** banner appears, and you can press ENTER whenever you like, or keep playing and scoring.
 - Moving on:
   - increases the phase
   - resets the spore counter to 0
-  - **refills your lives to 4**
-  - keeps your score and length
+  - starts a **fresh battle**: all four players go back to their home corners at starting length (3) with full lives (4), and active bombs and shots clear
+  - keeps your total score
   - raises the difficulty
 - **Phase 10 is the final, endless phase.** A one-time **FINAL PHASE / SURVIVE AS LONG AS YOU CAN** message appears, and Boredom and rivals keep intensifying every 45 s. There is no Phase 11.
 - What each phase introduces:
@@ -103,9 +106,9 @@ Every balance value is in the **`BALANCE`** block near the top of `src/arena-gam
 
 | Area | Settings |
 |---|---|
-| Phases | `phaseGoals` (phases 1–9), `finalPhase` |
+| Phases & points | `phaseGoals` (phases 1–9), `finalPhase`, `finalPhaseTarget`, `killPoints`, `moonPoints` |
 | Phase features | `ringFromPhase`, `bombsFromPhase`, `phase1PassiveAI` |
-| Between phases | `restoreLivesOnAdvance`, `reviveRivalsEachPhase`, `rivalReturnMs` |
+| Between phases | `resetPlayersEachPhase`, `rivalReturnMs` |
 | Difficulty curve | `phaseWeight` (how far each phase moves along the curve), `curvePhases`, `curveExponent`, `aiFrom` → `aiTo` |
 | Endless Phase 10 | `finalRampEveryMs`, `finalRampStep`, `finalRampMax` |
 | Rival boldness within a phase | `aiRampEveryMs`, `aiRampMax` |
