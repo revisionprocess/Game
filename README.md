@@ -60,20 +60,20 @@ Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 - **Golden-white mushroom:** the build generates `docs/assets/generated/golden-white-mushroom.svg` from A.svg, with the letter removed and the cap tinted. The original file isn't changed.
 - **"(insert quote)" placeholder:** on the Game Over artwork it is covered by the rotating sayings. The source file isn't edited.
 
-**Music volume by screen** (`AUDIO_CFG.musicVolume`):
+**Music:** Ode to Joy is no longer a continuous soundtrack. It plays **once, start to finish**, at these moments, then stays silent:
 
-| Screen | Volume |
+| Moment | Volume |
 |---|---|
-| Loading | 70% |
-| Color select | 70% |
-| Playing | 25% |
-| Paused | 25% |
-| Spectating | 40% |
-| Game Over | 70% |
+| Loading screen (carries on through color selection; not restarted) | 70% |
+| Start of each phase (Phase 1 and every ENTER into the next phase, including Phase 10) | 25% |
+| Game Over (once per game; spectating and the final screen don't restart it) | 70%, or 40% while spectating |
 
-- Changes fade over 0.9 s.
-- On a web server the music loops seamlessly inside its leading and trailing silence. Opened straight from disk, it uses a simpler fallback.
-- Browsers block sound until the first tap or key press, so it starts then.
+- Advancing before the song finishes restarts it from the beginning, with only ever one copy playing.
+- Pausing holds its position, and resuming continues from there.
+- Nothing else restarts it: spores, power-ups, losing a life, reaching the goal, or spectating.
+- **Music toggle:** OFF pauses the current play-through, and ON resumes it if it hadn't finished. A phase that starts while music is OFF stays silent.
+- Settings: `AUDIO_CFG.musicVolume`, `musicFadeMs`, `musicTrim` (the play-through skips the track's silent start and end).
+- Browsers block sound until the first tap or key press, so a pending play-through starts then.
 
 **Audio buttons** (bottom left, next to Pause): ♪ music and 🔊 sound effects switch on and off independently. The choice is saved in the browser.
 

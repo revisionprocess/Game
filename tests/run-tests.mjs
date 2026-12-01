@@ -870,8 +870,11 @@ console.log('\nArtwork, screens, sayings & the Red Castle');
   await lp.goto(loadingUrl); await lp.waitForTimeout(600);
   const ld = await lp.evaluate(() => { const im = document.querySelector('.ag-overlay.ag-show .ag-loadimg'); return { screen: G.debug.screen, src: im && im.getAttribute('src'), w: im && im.naturalWidth, full: document.querySelector('.ag-overlay').classList.contains('ag-full'), level: G.debug.musicLevel }; });
   check('loading screen shows the supplied artwork full-screen', ld.screen === 'loading' && /Loading%20Screen\.svg$/.test(ld.src) && ld.w > 0 && ld.full && ld.level === 'loading', ld);
+  const lm0 = await lp.evaluate(() => ({ ev: G.debug.AudioMgr.musicEvents, st: G.debug.AudioMgr.musicState() }));
   await lp.waitForTimeout(3300);
   check('loading screen moves on to color selection by itself', (await lp.evaluate(() => G.debug.screen)) === 'select');
+  const lm1 = await lp.evaluate(() => ({ ev: G.debug.AudioMgr.musicEvents, st: G.debug.AudioMgr.musicState(), level: G.debug.musicLevel }));
+  check('Ode to Joy plays once for loading + color selection (not restarted)', lm0.ev === 1 && lm0.st === 'playing' && lm1.ev === 1 && lm1.level === 'select', { lm0, lm1 });
   check('no runtime errors (loading)', lerr.length === 0, lerr);
   await ctx0.close();
 
@@ -1024,7 +1027,46 @@ console.log('\nAudio');
   check('C: one pew per projectile actually fired', a.shots.fired === 6 && a.shots.sounds === 6 && a.cooldown.length === 0 && a.expired.length === 0, a);
   check('sound effects can be switched off on their own', a.muted.length === 0 && a.musicStill, a);
   check('music stays at 25% while paused', a.paused === 'paused', a.paused);
+
+  // one-shot music events
+  const mus = await page.evaluate(() => {
+    const d = G.debug, M = d.AudioMgr; const out = {};
+    M.setMusic(true);
+    const e = () => M.musicEvents;
+    let n = e(); d.chooseColor('blue'); out.phase1 = { added: e() - n, st: M.musicState() };
+    d.skipCountdown(); d.setNoAI(true); const blue = d.snakes[1]; blue.invMs = 0;
+    n = e(); for (let i = 0; i < 15; i++) d.collectScore(); out.goal = { added: e() - n, met: d.canAdvance() };
+    n = e(); blue.lives = 4; d.setBody(blue, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(2000); out.life = { added: e() - n, lives: blue.lives };
+    n = e(); d.pause(); out.paused = M.musicState(); d.resume(); out.resumed = M.musicState(); out.pauseAdded = e() - n;
+    n = e(); d.collectScore(); d.spawnPowerup('A', 3, 3); out.misc = e() - n;
+    n = e(); d.action('advance'); out.phase2 = { added: e() - n, round: d.round, st: M.musicState() };
+    // music toggle: off pauses, on resumes the same play-through; off during a phase change -> that phase stays silent
+    n = e(); M.setMusic(false); out.off = M.musicState(); M.setMusic(true); out.on = M.musicState(); out.toggleAdded = e() - n;
+    M.setMusic(false); for (let i = 0; i < 30; i++) d.collectScore(); n = e(); d.action('advance'); out.offPhase = { added: e() - n, st: M.musicState(), round: d.round };
+    M.setMusic(true); out.onLater = M.musicState();
+    // all ten phases get their own event, including Phase 10
+    n = e(); for (let r = d.round; r < 10; r++) { for (let i = 0; i < 200; i++) d.collectScore(); d.action('advance'); } out.toTen = { added: e() - n, round: d.round };
+    // Game Over: once, louder; spectating and the final screen don't restart it
+    blue.invMs = 0; blue.immuneMs = 0;
+    n = e(); blue.lives = 1; d.setBody(blue, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); out.gameOver = { added: e() - n, st: M.musicState(), screen: d.screen };
+    n = e(); d.action('watch'); const [r, , y, g] = d.snakes; [y, g].forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; }); r.invMs = 1e9; d.advance(1500); out.spectate = { added: e() - n, screen: d.screen };
+    out.loopFlag = M.musicLoops ? M.musicLoops() : false;
+    d.setNoAI(false);
+    return out;
+  });
+  check('Phase 1 start plays Ode to Joy once', mus.phase1.added === 1 && mus.phase1.st === 'playing', mus.phase1);
+  check('reaching the spore goal does not restart music', mus.goal.added === 0 && mus.goal.met, mus.goal);
+  check('losing a life does not restart music', mus.life.added === 0 && mus.life.lives === 3, mus.life);
+  check('pause pauses the music, resume continues it (no restart)', mus.paused === 'paused' && mus.resumed === 'playing' && mus.pauseAdded === 0, mus);
+  check('spores and power-ups never restart music', mus.misc === 0, mus.misc);
+  check('pressing ENTER into the next phase restarts music exactly once', mus.phase2.added === 1 && mus.phase2.round === 2 && mus.phase2.st === 'playing', mus.phase2);
+  check('music toggle pauses and resumes the same play-through', mus.off === 'paused' && mus.on === 'playing' && mus.toggleAdded === 0, mus);
+  check('with music off, a new phase stays silent (and stays silent when turned back on)', mus.offPhase.added === 0 && mus.offPhase.st === 'idle' && mus.onLater === 'idle', mus);
+  check('every phase through Phase 10 gets its own single play-through', mus.toTen.round === 10 && mus.toTen.added === 10 - 3, mus.toTen);
+  check('Game Over plays it once (70%)', mus.gameOver.added === 1 && mus.gameOver.st === 'playing' && mus.gameOver.screen === 'out', mus.gameOver);
+  check('spectating and the final screen do not restart it', mus.spectate.added === 0 && mus.spectate.screen === 'over', mus.spectate);
   // toggles + persistence
+  await page.evaluate(() => { const d = G.debug; d.AudioMgr.setSfx(false); d.chooseColor('red'); d.skipCountdown(); });
   await page.click('.ag-audbtn[data-aud="music"]');
   const t1 = await page.evaluate(() => ({ music: G.debug.AudioMgr.prefs.music, sfx: G.debug.AudioMgr.prefs.sfx, off: document.querySelector('.ag-audbtn[data-aud="music"]').classList.contains('ag-off'), state: G.debug.state }));
   await page.reload(); await page.waitForTimeout(300);
@@ -1064,6 +1106,21 @@ console.log('\nAudio');
   });
   check('on a web server, audio decodes with WebAudio', st.mode === 'webaudio' && st.ready, st);
   check('music starts after the first interaction, as a single instance', st.playing && st.instances === 1, st);
+  const end = await page.evaluate(async () => {
+    const host = document.querySelectorAll('[data-arena-game], div')[0];
+    const g = document.querySelector('body > div:last-child').__arenaGame; const d = g.debug, M = d.AudioMgr;
+    const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    d.chooseColor('red'); d.skipCountdown();
+    const a = { inst: M.musicInstances(), st: M.musicState() };
+    for (let i = 0; i < 15; i++) d.collectScore(); d.action('advance');
+    const b = { inst: M.musicInstances(), events: M.musicEvents };
+    M.seekMusic(24.3); await sleep(1400);
+    const c = { st: M.musicState(), inst: M.musicInstances() };
+    await sleep(1500);
+    return { a, b, c, d: { st: M.musicState(), inst: M.musicInstances(), events: M.musicEvents } };
+  });
+  check('a phase change keeps exactly one music instance', end.a.inst === 1 && end.b.inst === 1, end);
+  check('the composition ends naturally and does not loop', end.c.st === 'finished' && end.c.inst === 0 && end.d.st === 'finished' && end.d.inst === 0 && end.d.events === end.b.events, end);
   check('no runtime errors (web server)', errors.length === 0 && w0 && w.ok, errors);
   await ctx.close();
   server.close();

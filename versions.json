@@ -48,5 +48,10 @@
     "version": 10,
     "date": "2026-12-01",
     "notes": "Custom artwork, loading & Game Over screens, sayings, the Red Castle (Phase 10), Ode to Joy and sound effects"
+  },
+  {
+    "version": 11,
+    "date": "2026-12-01",
+    "notes": "Ode to Joy plays once per phase start, loading and Game Over (no more looping)"
   }
 ]
