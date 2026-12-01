@@ -662,7 +662,8 @@ console.log('\nPhases, scoring & power-ups');
       rivals.forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; });
       d.advance(300);
       const mid = { wave: d.wave, states: rivals.map((s) => s.state + ':' + s.lives), hud: document.querySelector('.ag-wave').textContent };
-      d.clearSpores(); d.advance(5600);
+      d.advance(4800);
+      for (let k = 0; k < 200 && !rivals.every((s) => s.state === 'alive'); k++) { d.clearSpores(); d.powerupTimer = 1e9; d.advance(10); }
       mid.after = rivals.map((s) => s.state + ':' + s.lives + ':' + s.body.length);
       mid.ai = JSON.stringify(d.ai);
       out.waves.push(mid);
