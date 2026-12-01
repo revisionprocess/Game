@@ -33,5 +33,10 @@
     "version": 7,
     "date": "2026-12-01",
     "notes": "Fresh battle each phase, goals 15\u2013135 (Phase 10: 150+), +5 per rival life taken, moon +5, rival life dots"
+  },
+  {
+    "version": 8,
+    "date": "2026-12-01",
+    "notes": "Lettered power-ups A\u2013D with inventory (Space to use), shooting only with C, player bombs, speed boost, rare colored hearts"
   }
 ]

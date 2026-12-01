@@ -58,6 +58,10 @@
     green: { name: 'Green', main: '#37d06e', light: '#9eefb7', dark: '#127a3a', face: '#c3f5d2', spot: '#effff3' }
   };
   const GOLD = { name: 'Gold', main: '#ffc83a', light: '#fff0a8', dark: '#9a6400', face: '#fff3c9', spot: '#ffffff' };
+  function hexA(hex, a) {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${Math.max(0, Math.min(1, a))})`;
+  }
   const MOON = { main: '#f4ecc8', light: '#fffbe8', dark: '#c9bf98' };
   const OUTLINE = '#1b1016';
 
@@ -127,8 +131,24 @@
     // --- Full Moon (center growth) ---
     moon: { growth: 3, respawnMs: 20000 },
 
-    // --- Golden Mushroom (temporary immunity) ---
-    golden: { firstDelayMs: 12000, intervalMs: 30000, lifetimeMs: 12000, immunityMs: 8000, warnMs: 2000 },
+    // --- Power-up mushrooms (white & gold, lettered). Collected into the inventory, used with Space. ---
+    powerups: {
+      firstDelayMs: 12000,
+      intervalMs: Math.round(30000 / 1.1),   // 10% more often than the old golden mushroom (every 30 s)
+      lifetimeMs: 14000,                     // fades if nobody takes it
+      maxOnBoard: 2,
+      weights: { A: 1, B: 1, C: 1, D: 1 },   // relative odds of each letter
+      inventoryMax: 6
+    },
+    abilities: {
+      A: { name: 'Invincibility', durationMs: 8000, warnMs: 2000 },
+      B: { name: 'Bomb', countdownMs: 2500, radius: 3.2 },
+      C: { name: 'Free Fire', durationMs: 10000, cooldownMs: 300, costsSegment: true },
+      D: { name: 'Speed Boost', durationMs: 8000, speedFactor: 1.8 },   // hold Space while active
+      activationLockMs: 350                  // stops one key press from using two power-ups
+    },
+    // --- Rare colored hearts: +1 life, only for the matching color ---
+    hearts: { firstDelayMs: 45000, intervalMs: 75000, lifetimeMs: 15000 },
 
     // --- look ---
     headScale: 1.12               // head size in cells (a body segment is ~0.9)
@@ -166,7 +186,7 @@
       round: r, phase: r, ai, aiLevel: t, tickMs, bombs, eff,
       ring: r >= B.ringFromPhase,
       goal: phaseGoal(r),
-      goldenIntervalMs: B.golden.intervalMs
+      powerupIntervalMs: B.powerups.intervalMs
     };
   }
 
@@ -286,6 +306,20 @@
 @media (prefers-reduced-motion:reduce){.ag-notice.ag-show{animation:none}}
 .ag-narrow .ag-notice b{font-size:16px}
 .ag-narrow .ag-notice span{font-size:11px}
+.ag-inv{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;height:100%}
+.ag-slot{position:relative;flex:0 0 auto;width:calc(var(--ag-bot)*.72);height:calc(var(--ag-bot)*.72);border-radius:12px;background:rgba(255,255,255,.06);border:2px solid rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.ag-slot img{width:100%;height:100%;object-fit:contain}
+.ag-slot.ag-ready{border-color:#ffd23f;background:rgba(255,210,63,.14);box-shadow:0 0 0 3px rgba(255,210,63,.18)}
+.ag-slot.ag-queued{opacity:.55;width:calc(var(--ag-bot)*.5);height:calc(var(--ag-bot)*.5)}
+.ag-slot.ag-live{border-color:#37d06e;background:rgba(55,208,110,.16)}
+.ag-slot .ag-bar2{position:absolute;left:0;bottom:0;height:5px;background:#37d06e}
+.ag-slot.ag-warn .ag-bar2{background:#ff6b5c}
+.ag-invtext{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+.ag-invtext b{font-size:max(11px,calc(var(--ag-bot)*.19));font-weight:900;letter-spacing:.04em;white-space:nowrap}
+.ag-invtext small{font-size:max(9px,calc(var(--ag-bot)*.14));font-weight:800;letter-spacing:.1em;color:rgba(255,255,255,.6);white-space:nowrap}
+.ag-invtext.ag-empty b{color:rgba(255,255,255,.35)}
+.ag-narrow .ag-invtext small{font-size:9px;letter-spacing:.04em}
+.ag-invtext b,.ag-invtext small{overflow:hidden;text-overflow:ellipsis}
 .ag-nextbtn{flex:0 0 auto;height:calc(var(--ag-bot)*.6);padding:0 14px;border-radius:12px;border:2px solid #ffd23f;background:rgba(255,210,63,.15);color:#fff;font:900 max(12px,calc(var(--ag-bot)*.2)) system-ui,sans-serif;cursor:pointer;white-space:nowrap}
 .ag-nextbtn[hidden]{display:none}
 .ag-narrow .ag-nextbtn{padding:0 8px}
@@ -588,11 +622,54 @@
     return c;
   }
 
+  const PU = { cap: '#fbf8ee', rim: '#e0a619', spot: '#f5c84a', letter: '#1b1016' };
+  function powerupSprite(pxSize, letter) {
+    const c = makeCanvas(pxSize * 1.25, pxSize * 1.25);
+    const g = c.getContext('2d');
+    g.translate(c.width / 2, c.height / 2 + pxSize * 0.04);
+    // plain white mushroom with a gold cap rim and gold stem band — the letter is the star of the show
+    drawSolidMushroom(g, pxSize, PU.cap, 0, 0.6, false);
+    g.lineWidth = Math.max(2, pxSize * 0.075);
+    g.strokeStyle = PU.rim;
+    g.beginPath();
+    g.moveTo(-pxSize * 0.44, -pxSize * 0.08);
+    g.bezierCurveTo(-pxSize * 0.46, -pxSize * 0.47, pxSize * 0.46, -pxSize * 0.47, pxSize * 0.44, -pxSize * 0.08);
+    g.stroke();
+    g.fillStyle = PU.rim;
+    g.fillRect(-pxSize * 0.24, pxSize * 0.38, pxSize * 0.48, pxSize * 0.07);
+    const fs = pxSize * 0.56;
+    g.font = `900 ${fs}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = PU.letter;
+    g.fillText(letter, 0, -pxSize * 0.2);
+    return c;
+  }
+
+  function heartPath(g, cx, cy, s) {
+    g.beginPath();
+    g.moveTo(cx, cy + s * 0.38);
+    g.bezierCurveTo(cx - s * 0.75, cy - s * 0.05, cx - s * 0.45, cy - s * 0.7, cx, cy - s * 0.28);
+    g.bezierCurveTo(cx + s * 0.45, cy - s * 0.7, cx + s * 0.75, cy - s * 0.05, cx, cy + s * 0.38);
+    g.closePath();
+  }
+  function heartSprite(px, color) {
+    const c = makeCanvas(px, px);
+    const g = c.getContext('2d');
+    heartPath(g, px / 2, px / 2 + px * 0.06, px * 0.9);
+    g.fillStyle = color; g.fill();
+    g.lineWidth = Math.max(1.5, px * 0.06); g.strokeStyle = OUTLINE; g.stroke();
+    g.fillStyle = 'rgba(255,255,255,.7)';
+    g.beginPath(); g.ellipse(px * 0.36, px * 0.36, px * 0.08, px * 0.05, -0.6, 0, Math.PI * 2); g.fill();
+    return c;
+  }
+
   // HUD / menu images (size independent of arena), built once.
   const ICONS = {};
   function buildIcons() {
     if (ICONS.red) return;
     for (const c of COLORS) ICONS[c] = solidSprite(104, PAL[c].main, 0, 0.2, true).toDataURL();
+    for (const L of ['A', 'B', 'C', 'D']) ICONS['pu' + L] = powerupSprite(72, L).toDataURL();
   }
 
   // ====================================================================
@@ -619,12 +696,12 @@
         <div class="ag-pausedim"><b>PAUSED</b><span class="ag-pausehint"></span><button tabindex="-1" data-quit>Quit game</button></div></div>
       <div class="ag-bottom"><div class="ag-bar">
         <button class="ag-pausebtn" tabindex="-1">❚❚ PAUSE</button>
-        <button class="ag-nextbtn" tabindex="-1" hidden>NEXT PHASE ▸</button>
+        <div class="ag-inv" aria-label="Power-ups" aria-live="polite"></div>
         <div class="ag-counter" aria-label="Spores this phase"><b>0</b><small>GOAL: 25</small></div>
       </div></div>
       <div class="ag-touch">
         <div class="ag-dpad"><span class="ag-u">▲</span><span class="ag-r">▶</span><span class="ag-d">▼</span><span class="ag-l">◀</span></div>
-        <button class="ag-fire" tabindex="-1">FIRE</button>
+        <button class="ag-fire" tabindex="-1">ACTION</button>
       </div>
       <div class="ag-overlay"><div class="ag-panel"></div></div>`;
     container.appendChild(root);
@@ -648,7 +725,7 @@
     const goalEl = $('.ag-counter small');
     const pauseDim = $('.ag-pausedim');
     const noticeEl = $('.ag-notice');
-    const nextBtn = $('.ag-nextbtn');
+    const invEl = $('.ag-inv');
 
     // ------------------------------------------------------------------
     // STATE
@@ -678,8 +755,14 @@
     let phaseTime = 0;             // ms spent in the current phase
     let phaseBannerMs = 0;
     let ringPending = false;       // ring is switching on: cells rise as they become free
-    const golden = { active: false, x: 0, y: 0, age: 0 };
-    let goldenTimer = 0;
+    // Lettered power-up mushrooms on the board, and the rare colored heart
+    const powerups = [];
+    for (let i = 0; i < 4; i++) powerups.push({ active: false, x: 0, y: 0, age: 0, type: 'A' });
+    let powerupTimer = 0;
+    const heart = { active: false, x: 0, y: 0, age: 0, color: 'red' };
+    let heartTimer = 0;
+    let spaceHeld = false;         // Space / ACTION held (speed boost)
+    let activationLock = 0;
     // Active obstacle cells (the center ring once it's up). Shadows the module-level mask on purpose.
     const OBSTACLE = new Uint8Array(N);
     let endTimer = -1;
@@ -699,6 +782,7 @@
       isHuman: false, lives: START_LIVES, state: 'alive',
       body: [], from: [], dir: SPAWNS[color].dir, queue: [],
       respawnMs: 0, invMs: 0, immuneMs: 0, foldTicks: 0, shotCd: 0, flashMs: 0,
+      inv: [], freeFireMs: 0, speedMs: 0, boostAcc: 0, bombHoldMs: 0, movedAt: 0, moveDur: 130,
       recent: new Int32Array(14).fill(-1), recentPos: 0,
       px: new Float32Array(N), py: new Float32Array(N),
       hud: null
@@ -716,7 +800,7 @@
 
     // Boredom Bombs: fixed pool
     const bombs = [];
-    for (let i = 0; i < 6; i++) bombs.push({ active: false, x: 0, y: 0, r: 1, timer: 0, total: 1, blastMs: 0 });
+    for (let i = 0; i < 8; i++) bombs.push({ active: false, x: 0, y: 0, r: 1, timer: 0, total: 1, blastMs: 0, owner: null });
 
     // Particles / effects: fixed pools
     const particles = [];
@@ -766,11 +850,10 @@
         goalEl.textContent = finite ? `GOAL: ${settings.goal}` : `GOAL: ${BALANCE.finalPhaseTarget}+`;
         counterBox.classList.toggle('ag-met', goalMet || (!finite && phaseSpores >= BALANCE.finalPhaseTarget));
       }
-      const showNext = canAdvanceManually();
-      if (nextBtn.hidden === showNext) nextBtn.hidden = !showNext;
+      updateInventory(h);
       updateNotice();
       const human = humanSnake();
-      fireBtn.classList.toggle('ag-empty', !!human && (human.state !== 'alive' || human.body.length < 2));
+      fireBtn.classList.toggle('ag-empty', !human || human.state !== 'alive' || !(human.inv.length || human.freeFireMs > 0 || human.speedMs > 0));
     }
 
     let toastTimer = 0;
@@ -793,8 +876,42 @@
 
     function controlsText() {
       return touchMode
-        ? 'Left thumb: steer with the pad (or swipe the arena) · Right thumb: FIRE'
-        : 'Arrow keys / WASD to steer · Space to fire · Enter for next phase · Z to pause';
+        ? 'Left thumb: steer with the pad (or swipe the arena) · Right thumb: ACTION (power-ups)'
+        : 'Arrow keys / WASD to steer · Space uses power-ups · Enter for next phase · Z to pause';
+    }
+
+    // Bottom-center power-up inventory: the active ability (with time left) and the stored queue.
+    let invKey = '';
+    function activeAbility(h) {
+      if (!h) return null;
+      const A = BALANCE.abilities;
+      if (h.freeFireMs > 0) return { L: 'C', left: h.freeFireMs, total: A.C.durationMs, text: touchMode ? 'TAP ACTION TO FIRE' : 'TAP SPACE TO FIRE' };
+      if (h.speedMs > 0) return { L: 'D', left: h.speedMs, total: A.D.durationMs, text: touchMode ? 'HOLD ACTION TO SPEED UP' : 'HOLD SPACE TO SPEED UP' };
+      if (h.immuneMs > 0) return { L: 'A', left: h.immuneMs, total: A.A.durationMs, text: 'INVINCIBLE' };
+      return null;
+    }
+    function updateInventory(h) {
+      const act = activeAbility(h);
+      const inv = h ? h.inv : [];
+      const pct = act ? Math.max(0, Math.round((act.left / act.total) * 40) * 2.5) : 0;
+      const key = `${act ? act.L + Math.ceil(act.left / 1000) + ':' + pct : '-'}|${inv.join('')}|${touchMode}`;
+      if (key === invKey) return;
+      invKey = key;
+      const A = BALANCE.abilities;
+      let html = '';
+      if (act) {
+        const warn = act.left < 2000;
+        html += `<div class="ag-slot ag-live${warn ? ' ag-warn' : ''}" title="${A[act.L].name} active"><img alt="${act.L}" src="${ICONS['pu' + act.L]}"><span class="ag-bar2" style="width:${pct}%"></span></div>`;
+        html += `<div class="ag-invtext"><b>${A[act.L].name.toUpperCase()} · ${Math.ceil(act.left / 1000)}s</b><small>${act.text}</small></div>`;
+        inv.forEach((L) => { html += `<div class="ag-slot ag-queued"><img alt="${L}" src="${ICONS['pu' + L]}"></div>`; });
+      } else if (inv.length) {
+        html += `<div class="ag-slot ag-ready" title="${A[inv[0]].name} ready"><img alt="${inv[0]}" src="${ICONS['pu' + inv[0]]}"></div>`;
+        html += `<div class="ag-invtext"><b>${inv[0]} · ${A[inv[0]].name.toUpperCase()}</b><small>${touchMode ? 'TAP ACTION TO USE' : 'PRESS SPACE TO USE'}</small></div>`;
+        inv.slice(1).forEach((L) => { html += `<div class="ag-slot ag-queued"><img alt="${L}" src="${ICONS['pu' + L]}"></div>`; });
+      } else {
+        html = `<div class="ag-slot"></div><div class="ag-invtext ag-empty"><b>NO POWER-UPS</b><small>COLLECT A · B · C · D</small></div>`;
+      }
+      invEl.innerHTML = html;
     }
 
     // ---- starting-phase picker (Phases 1–10) ----
@@ -864,8 +981,9 @@
             <li><span class="ag-dot" style="background:#ffd23f"></span><span><b>10 phases.</b> Collect ${goals[0]} spores in Phase 1, ${goals[1]} in Phase 2, … ${goals[goals.length - 1]} in Phase ${goals.length}. Then press <b>${touchMode ? 'the PHASE button' : 'ENTER'}</b> to move on — or keep playing. Each phase is a fresh battle: everyone restarts at full lives and starting length.</span></li>
             <li><span class="ag-dot" style="background:#ff6b5c"></span><span><b>Phase 10 is endless:</b> survive as long as you can for the highest score.</span></li>
             <li><span class="ag-dot" style="background:#7a7882"></span><span>The stone ring rises in Phase 2. <b>Boredom</b> storms start in Phase 3 — get out of the circle before it detonates.</span></li>
-            <li><span class="ag-dot" style="background:${GOLD.main}"></span><span><b>Golden mushroom</b>: ${Math.round(BALANCE.golden.immunityMs / 1000)}s of immunity. Dots above rivals show their lives.</span></li>
-            <li><span class="ag-dot" style="background:#b07cff"></span><span><b>Firing</b> costs 1 segment. <b>Bump a shorter rival</b> to take a life. You can <b>turn around</b> any time.</span></li>
+            <li><span class="ag-dot" style="background:${PU.rim}"></span><span><b>Power-up mushrooms</b> go into your inventory (bottom center). ${touchMode ? 'Tap ACTION' : 'Press SPACE'} to use the next one: <b>A</b> Invincibility · <b>B</b> Bomb · <b>C</b> Free Fire (shoot for ${Math.round(BALANCE.abilities.C.durationMs / 1000)}s) · <b>D</b> Speed Boost (hold). You can only shoot with C.</span></li>
+            <li><span class="ag-dot" style="background:${p.main}"></span><span>Rare <b>${p.name.toLowerCase()} hearts</b> give +1 life. Dots above rivals show their lives.</span></li>
+            <li><span class="ag-dot" style="background:#b07cff"></span><span><b>Bump a shorter rival</b> to take a life. You can <b>turn around</b> any time.</span></li>
           </ul>
           <div class="ag-keys" style="margin-bottom:0">${controlsText()}</div>`;
       }
@@ -982,7 +1100,7 @@
       if (BALANCE.resetPlayersEachPhase) {
         for (const s of snakes) {
           s.lives = START_LIVES;
-          s.immuneMs = 0;
+          s.immuneMs = 0; s.freeFireMs = 0; s.speedMs = 0; s.boostAcc = 0;
           spawnSnake(s, true);
           ring(s.spawn.x, s.spawn.y, s.pal.main, 0.3, 2.6, 450, 0.2);
         }
@@ -1016,7 +1134,8 @@
         if (occOwner[i] >= 0) { remaining++; continue; }
         OBSTACLE[i] = 1;
         for (const sp of spores) if (sp.active && sp.y * COLS + sp.x === i) sp.active = false;
-        if (golden.active && golden.y * COLS + golden.x === i) golden.active = false;
+        for (const pu of powerups) if (pu.active && pu.y * COLS + pu.x === i) pu.active = false;
+        if (heart.active && heart.y * COLS + heart.x === i) heart.active = false;
         puff(ix(i), iy(i), '#9a978f', 2);
       }
       if (!remaining) ringPending = false;
@@ -1044,8 +1163,11 @@
       clearBombs();
       powerAvailable = true;
       powerTimer = 0;
-      golden.active = false;
-      for (const s of snakes) { s.immuneMs = 0; s.foldTicks = 0; }
+      for (const pu of powerups) pu.active = false;
+      heart.active = false;
+      spaceHeld = false;
+      activationLock = 0;
+      for (const s of snakes) { s.immuneMs = 0; s.foldTicks = 0; s.inv.length = 0; s.freeFireMs = 0; s.speedMs = 0; s.boostAcc = 0; s.bombHoldMs = 0; }
       setRingImmediate(settings.ring);
       winner = null;
       endTimer = -1;
@@ -1057,7 +1179,8 @@
       applyRound();
       resetMatchVisuals();
       bombTimer = BALANCE.bomb.firstDelayMs;
-      goldenTimer = BALANCE.golden.firstDelayMs;
+      powerupTimer = BALANCE.powerups.firstDelayMs;
+      heartTimer = BALANCE.hearts.firstDelayMs;
       phaseSpores = 0;
       totalScore = 0;
       goalMet = false;
@@ -1150,7 +1273,7 @@
       deathStats[cause] = (deathStats[cause] || 0) + 1;
       if (s.isHuman) { const k = 'P' + roundNumber + ':' + cause; humanDeaths[k] = (humanDeaths[k] || 0) + 1; }
       s.lives = Math.max(0, s.lives - 1);
-      s.immuneMs = 0;
+      s.immuneMs = 0; s.freeFireMs = 0; s.speedMs = 0; s.boostAcc = 0;
       s.foldTicks = 0;
       // Reward the player for a life they took directly (not ties, Boredom, walls or AI-vs-AI)
       if (killer && killer.isHuman && killer !== s && !s.isHuman && cause !== 'tie collision' && state === 'playing' && s.body.length) {
@@ -1237,8 +1360,11 @@
         if (s.invMs > 0) s.invMs -= dt;
         if (s.immuneMs > 0) {
           s.immuneMs -= dt;
-          if (s.immuneMs <= 0) { s.immuneMs = 0; if (s.isHuman) toast('Immunity wore off', GOLD.main); }
+          if (s.immuneMs <= 0) { s.immuneMs = 0; if (s.isHuman) toast('Invincibility wore off', GOLD.main); }
         }
+        if (s.freeFireMs > 0) { s.freeFireMs -= dt; if (s.freeFireMs <= 0) { s.freeFireMs = 0; if (s.isHuman) toast('Free Fire is over', '#ff8a6b'); } }
+        if (s.speedMs > 0) { s.speedMs -= dt; if (s.speedMs <= 0) { s.speedMs = 0; s.boostAcc = 0; if (s.isHuman) toast('Speed boost is over', '#9cc8ff'); } }
+        if (s.bombHoldMs > 0) s.bombHoldMs -= dt;
         if (s.shotCd > 0) s.shotCd -= dt;
         if (s.flashMs > 0) s.flashMs -= dt;
         if (s.state === 'respawn') {
@@ -1270,13 +1396,25 @@
         }
       }
 
-      // golden mushroom (immunity) — appears at random valid spots, then fades away
-      if (golden.active) {
-        golden.age += dt;
-        if (golden.age >= BALANCE.golden.lifetimeMs) { golden.active = false; puff(golden.x, golden.y, GOLD.main, 6); }
+      if (activationLock > 0) activationLock -= dt;
+      // power-up mushrooms appear at random valid spots, then fade away
+      for (const pu of powerups) {
+        if (!pu.active) continue;
+        pu.age += dt;
+        if (pu.age >= BALANCE.powerups.lifetimeMs) { pu.active = false; puff(pu.x, pu.y, PU.rim, 6); }
+      }
+      powerupTimer -= dt;
+      if (powerupTimer <= 0) {
+        const onBoard = powerups.filter((p) => p.active).length;
+        powerupTimer = onBoard < BALANCE.powerups.maxOnBoard ? (spawnPowerup() ? settings.powerupIntervalMs : 800) : 1000;
+      }
+      // rare colored heart
+      if (heart.active) {
+        heart.age += dt;
+        if (heart.age >= BALANCE.hearts.lifetimeMs) { heart.active = false; puff(heart.x, heart.y, PAL[heart.color].main, 6); }
       } else {
-        goldenTimer -= dt;
-        if (goldenTimer <= 0) goldenTimer = spawnGolden() ? settings.goldenIntervalMs : 800;
+        heartTimer -= dt;
+        if (heartTimer <= 0) heartTimer = spawnHeart() ? BALANCE.hearts.intervalMs : 1000;
       }
 
       updateShots(dt);
@@ -1287,6 +1425,18 @@
         tickAcc -= tickMs;
         gameTick();
         if (state !== 'playing') break;
+      }
+      // Speed boost (D): extra moves on top of the normal tick while boosting
+      for (const s of snakes) {
+        if (state !== 'playing') break;
+        if (s.speedMs <= 0 || s.state !== 'alive' || !s.body.length) continue;
+        const boosting = s.isHuman && !autopilot ? spaceHeld : true;
+        if (!boosting) { s.boostAcc = 0; continue; }
+        s.boostAcc += dt * (BALANCE.abilities.D.speedFactor - 1);
+        while (s.boostAcc >= tickMs && s.state === 'alive' && state === 'playing') {
+          s.boostAcc -= tickMs;
+          extraMove(s);
+        }
       }
 
       checkEnd(dt);
@@ -1312,52 +1462,10 @@
       }
 
       // 3) snake-vs-snake combat (each pair resolved at most once per tick)
-      for (let a = 0; a < 4; a++) {
-        for (let b = a + 1; b < 4; b++) {
-          const A = snakes[a], B = snakes[b];
-          if (A.state !== 'alive' || B.state !== 'alive' || !A.body.length || !B.body.length) continue;
-          if (!(headInBody(A.body[0], B.body) || headInBody(B.body[0], A.body))) continue;
-          if (A.invMs > 0 || B.invMs > 0) continue; // spawn protection: pass through
-          resolveCombat(A, B);
-        }
-      }
+      resolveAllCombat();
 
       // 4) pickups
-      for (const s of snakes) {
-        if (s.state !== 'alive' || !s.body.length) continue;
-        const h = s.body[0];
-        for (const sp of spores) {
-          if (!sp.active || sp.x !== h.x || sp.y !== h.y) continue;
-          sp.active = false;
-          if (sp.color === s.color) {
-            grow(s, 1);
-            if (s.isHuman) collectScore(1);
-            sparkle(h.x, h.y, s.pal.light, 8);
-            floatText(h.x, h.y - 0.6, '+1', s.pal.light);
-          } else {
-            const lost = shrink(s, 1);
-            puff(h.x, h.y, '#8a8f98', 7);
-            floatText(h.x, h.y - 0.6, lost ? '-1' : '0', '#c9ccd3');
-          }
-        }
-        if (powerAvailable && h.x === CX && h.y === CY) {
-          powerAvailable = false;
-          powerTimer = BALANCE.moon.respawnMs;
-          grow(s, BALANCE.moon.growth);
-          if (s.isHuman) { collectScore(BALANCE.moonPoints); floatText(CX + 0.9, CY - 1.4, `+${BALANCE.moonPoints} pts`, '#ffd23f'); }
-          sparkle(CX, CY, MOON.light, 26);
-          ring(CX, CY, MOON.light, 0.3, 3.5, 550, 0.3);
-          floatText(CX, CY - 0.8, `+${BALANCE.moon.growth}`, MOON.light);
-          toast(s.isHuman ? `Full moon! +${BALANCE.moon.growth}` : `${s.pal.name} absorbed the full moon`, s.isHuman ? MOON.light : s.pal.main);
-        }
-        if (golden.active && h.x === golden.x && h.y === golden.y) {
-          golden.active = false;
-          s.immuneMs = BALANCE.golden.immunityMs;
-          sparkle(h.x, h.y, GOLD.light, 24);
-          ring(h.x, h.y, GOLD.main, 0.3, 3, 500, 0.3);
-          toast(s.isHuman ? `IMMUNE for ${Math.round(BALANCE.golden.immunityMs / 1000)}s — go get them!` : `${s.pal.name} is immune! Stay away`, s.isHuman ? GOLD.main : s.pal.main);
-        }
-      }
+      for (const s of snakes) pickupsFor(s);
 
       // 5) shots vs snakes that moved into them
       rebuildOcc();
@@ -1371,6 +1479,129 @@
       }
       rebuildOcc();
       updateHud();
+    }
+
+    function resolveAllCombat() {
+      for (let a = 0; a < 4; a++) {
+        for (let b = a + 1; b < 4; b++) {
+          const A = snakes[a], B = snakes[b];
+          if (A.state !== 'alive' || B.state !== 'alive' || !A.body.length || !B.body.length) continue;
+          if (!(headInBody(A.body[0], B.body) || headInBody(B.body[0], A.body))) continue;
+          if (A.invMs > 0 || B.invMs > 0) continue; // spawn protection: pass through
+          resolveCombat(A, B);
+        }
+      }
+    }
+
+    // One extra step for a boosted snake, with the same collision/pickup rules as a normal tick.
+    function extraMove(s) {
+      rebuildOcc();
+      if (s.isHuman && !autopilot) consumeHumanInput(s);
+      else if (!s.noAI) aiThink(s);
+      moveSnake(s, tickMs / BALANCE.abilities.D.speedFactor);
+      resolveAllCombat();
+      pickupsFor(s);
+      rebuildOcc();
+      for (const sh of shots) if (sh.active) shotHitTest(sh);
+      rebuildOcc();
+      updateHud();
+    }
+
+    function pickupsFor(s) {
+      if (s.state !== 'alive' || !s.body.length) return;
+      const h = s.body[0];
+      for (const sp of spores) {
+        if (!sp.active || sp.x !== h.x || sp.y !== h.y) continue;
+        sp.active = false;
+        if (sp.color === s.color) {
+          grow(s, 1);
+          if (s.isHuman) collectScore(1);
+          sparkle(h.x, h.y, s.pal.light, 8);
+          floatText(h.x, h.y - 0.6, '+1', s.pal.light);
+        } else {
+          const lost = shrink(s, 1);
+          puff(h.x, h.y, '#8a8f98', 7);
+          floatText(h.x, h.y - 0.6, lost ? '-1' : '0', '#c9ccd3');
+        }
+      }
+      if (powerAvailable && h.x === CX && h.y === CY) {
+        powerAvailable = false;
+        powerTimer = BALANCE.moon.respawnMs;
+        grow(s, BALANCE.moon.growth);
+        if (s.isHuman) { collectScore(BALANCE.moonPoints); floatText(CX + 0.9, CY - 1.4, `+${BALANCE.moonPoints} pts`, '#ffd23f'); }
+        sparkle(CX, CY, MOON.light, 26);
+        ring(CX, CY, MOON.light, 0.3, 3.5, 550, 0.3);
+        floatText(CX, CY - 0.8, `+${BALANCE.moon.growth}`, MOON.light);
+        toast(s.isHuman ? `Full moon! +${BALANCE.moon.growth}` : `${s.pal.name} absorbed the full moon`, s.isHuman ? MOON.light : s.pal.main);
+      }
+      for (const pu of powerups) {
+        if (!pu.active || pu.x !== h.x || pu.y !== h.y) continue;
+        if (s.isHuman) {
+          if (s.inv.length >= BALANCE.powerups.inventoryMax) { if (simTime - lastNoAmmoToast > 1500) { lastNoAmmoToast = simTime; toast('Power-up inventory is full'); } continue; }
+          s.inv.push(pu.type);
+          toast(`Got ${pu.type} · ${BALANCE.abilities[pu.type].name}! ${touchMode ? 'Tap ACTION' : 'Press SPACE'} to use`, '#ffd23f');
+        } else {
+          if (s.inv.length) continue;                    // rivals carry at most one
+          aiCollectPowerup(s, pu.type);
+        }
+        pu.active = false;
+        sparkle(h.x, h.y, '#fff3c9', 16);
+        ring(h.x, h.y, PU.rim, 0.3, 2.4, 420, 0.22);
+        floatText(h.x, h.y - 0.8, pu.type, '#ffffff');
+        updateHud();
+      }
+      if (heart.active && heart.x === h.x && heart.y === h.y && heart.color === s.color) {
+        heart.active = false;
+        s.lives++;
+        sparkle(h.x, h.y, s.pal.light, 22);
+        ring(h.x, h.y, s.pal.main, 0.3, 3, 520, 0.3);
+        floatText(h.x, h.y - 0.9, '+1 ♥', s.pal.light);
+        toast(s.isHuman ? 'Extra life! +1 ♥' : `${s.pal.name} got an extra life`, s.pal.main);
+        updateHud();
+      }
+    }
+
+    // ---- power-up abilities ----
+    function activateAbility(s, L) {
+      const A = BALANCE.abilities;
+      const h = s.body[0];
+      if (L === 'A') { s.immuneMs = A.A.durationMs; ring(h.x, h.y, GOLD.main, 0.3, 3, 500, 0.3); }
+      else if (L === 'B') { spawnBomb(h.x, h.y, A.B.radius, A.B.countdownMs, s); }
+      else if (L === 'C') { s.freeFireMs = A.C.durationMs; s.shotCd = 0; }
+      else if (L === 'D') { s.speedMs = A.D.durationMs; s.boostAcc = 0; }
+      sparkle(h.x, h.y, '#ffffff', 12);
+      if (s.isHuman) toast(`${A[L].name}!${L === 'C' ? ' Tap to fire' : L === 'D' ? ' Hold to go fast' : L === 'B' ? ' Get clear!' : ''}`, '#ffd23f');
+      else if (L === 'A') toast(`${s.pal.name} is invincible! Stay away`, s.pal.main);
+      updateHud();
+    }
+
+    // Space / ACTION: controls an active C or D; otherwise uses the next stored power-up; otherwise nothing.
+    function actionPress() {
+      if (state !== 'playing') return;
+      const h = humanSnake();
+      if (!h || h.state !== 'alive' || !h.body.length) return;
+      if (h.freeFireMs > 0) { fire(h); return; }
+      if (h.speedMs > 0 || h.immuneMs > 0) return;      // an ability is running: never burn the next one
+      if (activationLock > 0 || !h.inv.length) return;
+      activationLock = BALANCE.abilities.activationLockMs;
+      activateAbility(h, h.inv.shift());
+    }
+
+    function aiCollectPowerup(ai, L) {
+      if (L === 'B') { ai.inv.push('B'); ai.bombHoldMs = 8000; }    // saved until someone comes close
+      else activateAbility(ai, L);
+    }
+
+    function aiUseBomb(ai) {
+      if (ai.inv[0] !== 'B' || !ai.body.length) return;
+      const h = ai.body[0];
+      let near = ai.bombHoldMs <= 0;
+      for (const e of snakes) {
+        if (near) break;
+        if (e === ai || e.state !== 'alive' || !e.body.length || e.immuneMs > 0) continue;
+        if (wrapDist(h.x, h.y, e.body[0].x, e.body[0].y) <= 3) near = true;
+      }
+      if (near) { ai.inv.shift(); activateAbility(ai, 'B'); }
     }
 
     function headInBody(h, body) {
@@ -1491,7 +1722,9 @@
       return false;
     }
 
-    function moveSnake(s) {
+    function moveSnake(s, dur) {
+      s.movedAt = simTime;
+      s.moveDur = dur || tickMs;
       const h = s.body[0];
       let d = s.dir;
       let n = stepIdx(h.x, h.y, d);
@@ -1577,7 +1810,9 @@
     // ------------------------------------------------------------------
     function fire(s) {
       if (!s || s.state !== 'alive' || !s.body.length) return false;
-      if (s.body.length < 2) {
+      if (!(s.freeFireMs > 0)) return false;              // shooting needs an active C (Free Fire)
+      const costs = BALANCE.abilities.C.costsSegment;
+      if (costs && s.body.length < 2) {
         if (s.isHuman && simTime - lastNoAmmoToast > 1500) { lastNoAmmoToast = simTime; toast('Too short to fire — eat your spores'); }
         return false;
       }
@@ -1588,8 +1823,7 @@
       let sh = null;
       for (const c of shots) if (!c.active) { sh = c; break; }
       if (!sh) return false;
-      const tail = s.body.pop();
-      puff(tail.x, tail.y, s.pal.main, 4);
+      if (costs) { const tail = s.body.pop(); puff(tail.x, tail.y, s.pal.main, 4); }
       sh.active = true;
       sh.x = h.x; sh.y = h.y;
       sh.px = h.x; sh.py = h.y;
@@ -1598,7 +1832,7 @@
       sh.cells = 0;
       sh.owner = s;
       sh.age = 0;
-      s.shotCd = SHOT_COOLDOWN_MS;
+      s.shotCd = BALANCE.abilities.C.cooldownMs;
       burst(h.x + DX[s.dir] * 0.6, h.y + DY[s.dir] * 0.6, s.pal.light, 5, 3);
       updateHud();
       return true;
@@ -1701,7 +1935,7 @@
 
     function activeBombCount() {
       let n = 0;
-      for (const b of bombs) if (b.active && b.timer > 0) n++;
+      for (const b of bombs) if (b.active && b.timer > 0 && !b.owner) n++;   // player bombs don't count toward Boredom
       return n;
     }
 
@@ -1727,7 +1961,7 @@
 
     // Returns true when a bomb was placed. Placement keeps the circle inside the arena,
     // away from respawn corners and never overlapping another active bomb.
-    function spawnBomb(fx, fy, fr, ftimer) {
+    function spawnBomb(fx, fy, fr, ftimer, owner) {
       const cfg = settings.bombs;
       let slot = null;
       for (const b of bombs) if (!b.active) { slot = b; break; }
@@ -1753,13 +1987,14 @@
         slot.total = ftimer || cfg.countdownMs;
         slot.timer = slot.total;
         slot.blastMs = 0;
+        slot.owner = owner || null;
         return true;
       }
       return false;
     }
 
-    // Golden mushroom: random valid cell (not in the ring, a bomb, a body, the moon, or right next to a head)
-    function spawnGolden() {
+    // A random free cell: not in the ring, a bomb, a body, a spore/item, the moon, or right next to a head.
+    function randomItemCell() {
       for (let tries = 0; tries < 80; tries++) {
         const x = (Math.random() * COLS) | 0;
         const y = 1 + ((Math.random() * (ROWS - 2)) | 0);
@@ -1768,13 +2003,41 @@
         let bad = false;
         for (const b of bombs) if (b.active && Math.hypot(x - b.x, y - b.y) <= b.r + 1.5) { bad = true; break; }
         for (const sp of spores) if (!bad && sp.active && sp.x === x && sp.y === y) bad = true;
+        for (const pu of powerups) if (!bad && pu.active && pu.x === x && pu.y === y) bad = true;
+        if (!bad && heart.active && heart.x === x && heart.y === y) bad = true;
         for (const s of snakes) if (!bad && s.state === 'alive' && s.body.length && wrapDist(x, y, s.body[0].x, s.body[0].y) < 4) bad = true;
-        if (bad) continue;
-        golden.active = true; golden.x = x; golden.y = y; golden.age = 0;
-        ring(x, y, GOLD.main, 0.2, 2, 500, 0.2);
-        return true;
+        if (!bad) return i;
       }
-      return false;
+      return -1;
+    }
+
+    function pickPowerupType() {
+      const w = BALANCE.powerups.weights;
+      let total = 0;
+      for (const k in w) total += w[k];
+      let r = Math.random() * total;
+      for (const k in w) { r -= w[k]; if (r < 0) return k; }
+      return 'A';
+    }
+
+    function spawnPowerup(type, fx, fy) {
+      const pu = powerups.find((p) => !p.active);
+      if (!pu) return false;
+      const i = fx !== undefined ? fy * COLS + fx : randomItemCell();
+      if (i < 0) return false;
+      pu.active = true; pu.x = ix(i); pu.y = iy(i); pu.age = 0; pu.type = type || pickPowerupType();
+      ring(pu.x, pu.y, PU.rim, 0.2, 2, 500, 0.2);
+      return true;
+    }
+
+    function spawnHeart(color, fx, fy) {
+      const i = fx !== undefined ? fy * COLS + fx : randomItemCell();
+      if (i < 0) return false;
+      const live = snakes.filter((s) => s.lives > 0);
+      heart.active = true; heart.x = ix(i); heart.y = iy(i); heart.age = 0;
+      heart.color = color || (live.length ? live[(Math.random() * live.length) | 0].color : 'red');
+      ring(heart.x, heart.y, PAL[heart.color].main, 0.2, 2, 500, 0.2);
+      return true;
     }
 
     function insideBomb(b, x, y) {
@@ -1784,21 +2047,23 @@
     function detonateBomb(b) {
       b.timer = 0;
       b.blastMs = BALANCE.bomb.detonationMs;
-      ring(b.x, b.y, '#ffd9a0', b.r * 0.3, b.r * 1.15, 520, 0.35);
+      const own = b.owner;
+      ring(b.x, b.y, own ? own.pal.light : '#ffd9a0', b.r * 0.3, b.r * 1.15, 520, 0.35);
       ring(b.x, b.y, '#ffffff', 0.2, b.r * 0.8, 360, 0.25);
       const count = Math.round(10 + b.r * 6);
       for (let i = 0; i < count; i++) {
         const a = Math.random() * Math.PI * 2, d = Math.random() * b.r * 0.8;
-        spawnParticle(b.x + Math.cos(a) * d, b.y + Math.sin(a) * d, Math.cos(a) * 3, Math.sin(a) * 3, 400 + Math.random() * 300, i % 3 ? '#9aa3b5' : '#ffb36b', 0.14 + Math.random() * 0.12);
+        spawnParticle(b.x + Math.cos(a) * d, b.y + Math.sin(a) * d, Math.cos(a) * 3, Math.sin(a) * 3, 400 + Math.random() * 300, own ? (i % 3 ? own.pal.main : '#ffffff') : (i % 3 ? '#9aa3b5' : '#ffb36b'), 0.14 + Math.random() * 0.12);
       }
       const h = humanSnake();
       if (h && h.state === 'alive' && h.body.length && Math.hypot(h.body[0].x - b.x, h.body[0].y - b.y) < b.r + 4) shakeMs = 380;
       for (const s of snakes) {
         if (s.state !== 'alive' || !s.body.length) continue;
         if (s.immuneMs > 0 || s.invMs > 0) continue;   // temporary immunity / spawn shield protects completely
+        if (own && s === own) continue;                 // your own bomb never hurts you
         if (insideBomb(b, s.body[0].x, s.body[0].y)) {
-          loseLife(s, null, 'caught in Boredom');
-          if (!s.isHuman) toast(`${s.pal.name} was caught in Boredom`, s.pal.main);
+          loseLife(s, own, own ? `${own.pal.name}'s bomb` : 'caught in Boredom');
+          if (!s.isHuman) toast(own ? `${own.isHuman ? 'Your' : own.pal.name + "'s"} bomb got ${s.pal.name}!` : `${s.pal.name} was caught in Boredom`, own ? own.pal.main : s.pal.main);
           continue;
         }
         // Head escaped: any part of the body still inside is blown off (from the first segment inside to the tail).
@@ -1809,7 +2074,7 @@
           s.body.length = i;
           s.from.length = Math.min(s.from.length, i);
           floatText(s.body[0].x, s.body[0].y - 0.8, `-${lost}`, '#c9d0e0');
-          if (s.isHuman) toast(`Boredom blew off ${lost} segment${lost === 1 ? '' : 's'}`, '#c9d0e0');
+          if (s.isHuman) toast(`${own ? own.pal.name + "'s bomb" : 'Boredom'} blew off ${lost} segment${lost === 1 ? '' : 's'}`, '#c9d0e0');
           break;
         }
       }
@@ -1819,7 +2084,7 @@
 
     // Penalty for an AI stepping onto (x,y): 0 when safe, larger the deeper and the closer to detonation.
     function bombHarmlessFor(s, b) {
-      return Math.max(s.immuneMs, s.invMs) > b.timer + 300;
+      return b.owner === s || Math.max(s.immuneMs, s.invMs) > b.timer + 300;
     }
 
     function bombPenalty(x, y, ai) {
@@ -1930,12 +2195,20 @@
         const u = 100 - bfsDist[i] * 3;
         if (u > goalU) { goalU = u; goal = i; }
       }
-      if (golden.active) {
-        const gi = golden.y * COLS + golden.x;
-        // early on rivals only grab it when it's right in front of them; later they race for it
-        if (reach(gi) && bfsDist[gi] <= diff.goldenRange && bfsDist[gi] * tickMs < BALANCE.golden.lifetimeMs - golden.age) {
-          const u = 145 - bfsDist[gi] * 2.5;
+      for (const pu of powerups) {
+        if (!pu.active || ai.inv.length) continue;
+        const gi = pu.y * COLS + pu.x;
+        // early on rivals only grab one when it's right in front of them; later they race for them
+        if (reach(gi) && bfsDist[gi] <= diff.goldenRange && bfsDist[gi] * tickMs < BALANCE.powerups.lifetimeMs - pu.age) {
+          const u = 140 - bfsDist[gi] * 2.5;
           if (u > goalU) { goalU = u; goal = gi; }
+        }
+      }
+      if (heart.active && heart.color === ai.color) {
+        const hi = heart.y * COLS + heart.x;
+        if (reach(hi) && bfsDist[hi] * tickMs < BALANCE.hearts.lifetimeMs - heart.age) {
+          const u = 150 - bfsDist[hi] * 2;
+          if (u > goalU) { goalU = u; goal = hi; }
         }
       }
       if (powerAvailable && reach(CENTER_IDX)) {
@@ -2028,6 +2301,7 @@
       if (best >= 0) ai.dir = best;
 
       aiMaybeShoot(ai, diff);
+      aiUseBomb(ai);
     }
 
     function floodArea(start, cap) {
@@ -2049,7 +2323,8 @@
     }
 
     function aiMaybeShoot(ai, diff) {
-      if (ai.body.length < diff.shootMinLen || ai.shotCd > 0) return;
+      if (!(ai.freeFireMs > 0) || ai.shotCd > 0) return;
+      if (BALANCE.abilities.C.costsSegment && ai.body.length < Math.min(diff.shootMinLen, 3)) return;
       const h = ai.body[0];
       let x = h.x, y = h.y;
       for (let k = 0; k < diff.shootRange; k++) {
@@ -2143,7 +2418,10 @@
       }
       out.power = moonSprite(px * 1.5);
       out.moonGlow = glowSprite(px * 4, 'rgba(225,232,255,0.5)');
-      out.golden = goldenSprite(px * 1.2);
+      out.pu = {};
+      for (const L of ['A', 'B', 'C', 'D']) out.pu[L] = powerupSprite(px * 1.75, L);
+      out.heart = {};
+      for (const c of COLORS) out.heart[c] = heartSprite(px * 1.3, PAL[c].main);
       out.glow = glowSprite(px * 4, 'rgba(255,214,90,0.6)');
       out.tile = tileSprite(px);
       out.shield = glowSprite(px * 3, 'rgba(255,255,255,0.35)');
@@ -2319,14 +2597,14 @@
     function drawSnake(s, alpha, now) {
       if (s.state !== 'alive' || !s.body.length) return;
       const len = s.body.length;
-      computePositions(s, state === 'playing' ? alpha : 1);
+      computePositions(s, state === 'playing' ? Math.min(1, Math.max(0, (simTime - s.movedAt) / (s.moveDur || tickMs))) : 1);
       const u = cs;
       ctx.save();
       if (s.invMs > 0) ctx.globalAlpha = 0.5 + 0.35 * Math.sin(now / 55);
 
       // immunity aura: rainbow shimmer (Starman-style); flickers in the last seconds
       if (s.immuneMs > 0) {
-        const warn = s.immuneMs < BALANCE.golden.warnMs;
+        const warn = s.immuneMs < BALANCE.abilities.A.warnMs;
         if (!warn || Math.floor(now / 90) % 2 === 0) {
           const prevA = ctx.globalAlpha;
           ctx.globalAlpha = warn ? 0.45 : 0.6;
@@ -2401,9 +2679,9 @@
       }
       // immunity timer ring around the head
       if (s.immuneMs > 0) {
-        const p = s.immuneMs / BALANCE.golden.immunityMs;
+        const p = s.immuneMs / BALANCE.abilities.A.durationMs;
         ctx.save();
-        ctx.strokeStyle = s.immuneMs < BALANCE.golden.warnMs ? '#ff6b5c' : GOLD.main;
+        ctx.strokeStyle = s.immuneMs < BALANCE.abilities.A.warnMs ? '#ff6b5c' : GOLD.main;
         ctx.lineWidth = Math.max(2, u * 0.14);
         ctx.lineCap = 'round';
         ctx.beginPath();
@@ -2460,11 +2738,17 @@
         if (b.timer > 0) {
           const t = 1 - b.timer / b.total;                    // 0 -> 1 as detonation approaches
           const pulse = 0.5 + 0.5 * Math.sin((b.total - b.timer) / (260 - 190 * t)); // pulses faster near the end
-          // storm body
+          // storm body (Boredom: grey; a player's bomb: their color)
           const g = ctx.createRadialGradient(x, y, R * 0.1, x, y, R);
-          g.addColorStop(0, `rgba(70,76,96,${0.28 + 0.2 * t})`);
-          g.addColorStop(0.85, `rgba(52,56,74,${0.42 + 0.25 * t + 0.08 * pulse})`);
-          g.addColorStop(1, `rgba(150,160,190,${0.45 + 0.3 * t})`);
+          if (b.owner) {
+            g.addColorStop(0, hexA(b.owner.pal.dark, 0.25 + 0.2 * t));
+            g.addColorStop(0.85, hexA(b.owner.pal.main, 0.3 + 0.25 * t + 0.08 * pulse));
+            g.addColorStop(1, hexA(b.owner.pal.light, 0.5 + 0.3 * t));
+          } else {
+            g.addColorStop(0, `rgba(70,76,96,${0.28 + 0.2 * t})`);
+            g.addColorStop(0.85, `rgba(52,56,74,${0.42 + 0.25 * t + 0.08 * pulse})`);
+            g.addColorStop(1, `rgba(150,160,190,${0.45 + 0.3 * t})`);
+          }
           ctx.fillStyle = g;
           ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
           // closing inner ring shows remaining time
@@ -2473,7 +2757,7 @@
           ctx.beginPath(); ctx.arc(x, y, Math.max(u * 0.4, R * (1 - t)), 0, Math.PI * 2); ctx.stroke();
           // danger outline: grey -> red, rotating dashes
           const red = Math.round(200 + 55 * t), gb = Math.round(210 - 150 * t);
-          ctx.strokeStyle = `rgba(${red},${gb},${gb},${0.75 + 0.25 * pulse})`;
+          ctx.strokeStyle = b.owner ? hexA(b.owner.pal.main, 0.8 + 0.2 * pulse) : `rgba(${red},${gb},${gb},${0.75 + 0.25 * pulse})`;
           ctx.lineWidth = Math.max(2, u * (0.12 + 0.1 * t + 0.05 * pulse));
           ctx.setLineDash([u * 0.6, u * 0.35]);
           ctx.lineDashOffset = -(b.total - b.timer) / 40;
@@ -2561,19 +2845,32 @@
         ctx.drawImage(sprites.spore[sp.color], (sp.x + 0.5) * u - sz / 2, (sp.y + 0.5) * u - sz / 2, sz, sz);
       }
 
-      // golden mushroom (immunity)
-      if (golden.active) {
-        const left = BALANCE.golden.lifetimeMs - golden.age;
+      // power-up mushrooms (lettered)
+      for (const pu of powerups) {
+        if (!pu.active) continue;
+        const left = BALANCE.powerups.lifetimeMs - pu.age;
+        if (left < 3000 && Math.floor(now / 130) % 2 === 0) continue;
+        const gx = (pu.x + 0.5) * u, gy = (pu.y + 0.5) * u;
+        const pulse = 1 + 0.12 * Math.sin(now / 180 + pu.x);
+        const gs = u * 3 * pulse;
+        ctx.drawImage(sprites.glow, gx - gs / 2, gy - gs / 2, gs, gs);
+        const ps = u * 1.75 * 1.25;
+        const bob = Math.sin(now / 220 + pu.y) * u * 0.08;
+        ctx.drawImage(sprites.pu[pu.type], gx - ps / 2, gy - ps / 2 + bob, ps, ps);
+        if (state === 'playing' && Math.random() < 0.06) sparkle(pu.x + (Math.random() - 0.5), pu.y + (Math.random() - 0.5), '#fff3c9', 1);
+      }
+      // rare heart
+      if (heart.active) {
+        const left = BALANCE.hearts.lifetimeMs - heart.age;
         if (!(left < 3000 && Math.floor(now / 130) % 2 === 0)) {
-          const gx = (golden.x + 0.5) * u, gy = (golden.y + 0.5) * u;
-          const pulse = 1 + 0.15 * Math.sin(now / 160);
-          const gs = u * 3 * pulse;
-          ctx.drawImage(sprites.glow, gx - gs / 2, gy - gs / 2, gs, gs);
-          const ps = u * 1.2 * 1.25;
-          const bob = Math.sin(now / 200) * u * 0.1;
-          ctx.drawImage(sprites.golden, gx - ps / 2, gy - ps / 2 + bob, ps, ps);
+          const hx2 = (heart.x + 0.5) * u, hy2 = (heart.y + 0.5) * u;
+          const beat = 1 + 0.14 * Math.max(0, Math.sin(now / 140));
+          const hs2 = u * 1.3 * beat;
+          ctx.save(); ctx.globalAlpha = 0.5;
+          const gs = u * 2.6; ctx.drawImage(sprites.shield, hx2 - gs / 2, hy2 - gs / 2, gs, gs);
+          ctx.restore();
+          ctx.drawImage(sprites.heart[heart.color], hx2 - hs2 / 2, hy2 - hs2 / 2, hs2, hs2);
         }
-        if (state === 'playing' && Math.random() < 0.12) sparkle(golden.x + (Math.random() - 0.5), golden.y + (Math.random() - 0.5), GOLD.light, 1);
       }
 
       drawBombs(now);
@@ -2748,7 +3045,7 @@
       if (pickerVisible() && (k === '+' || k === '=' || k === '-' || k === '_')) { e.preventDefault(); setStartRound(startRound + (k === '+' || k === '=' ? 1 : -1)); return; }
       if (code === 'Space' || code === 'KeyJ') {
         e.preventDefault();
-        if (state === 'playing') { if (!e.repeat) fire(humanSnake()); }
+        if (state === 'playing') { spaceHeld = true; if (!e.repeat) actionPress(); }
         else if (!e.repeat) confirmKey();
         return;
       }
@@ -2766,6 +3063,10 @@
       }
       if (state === 'select' && k >= '1' && k <= '4') { chooseColor(COLORS[+k - 1]); return; }
       if (screen === 'out' && code === 'KeyW') { action('watch'); }
+    }
+
+    function onKeyUp(e) {
+      if (e.code === 'Space' || e.code === 'KeyJ') spaceHeld = false;
     }
 
     function confirmKey() {
@@ -2822,9 +3123,10 @@
     function fireDown(e) {
       e.preventDefault();
       fireBtn.classList.add('ag-on');
-      if (state === 'playing') fire(humanSnake());
+      spaceHeld = true;
+      if (state === 'playing') actionPress();
     }
-    function fireUp() { fireBtn.classList.remove('ag-on'); }
+    function fireUp() { fireBtn.classList.remove('ag-on'); spaceHeld = false; }
 
     // swipe on arena
     let swipe = null;
@@ -2842,7 +3144,7 @@
     function stageUp() { swipe = null; }
 
     function onVisibility() { if (document.hidden) pause(); }
-    function onBlur() { if (engaged) pause(); }
+    function onBlur() { spaceHeld = false; if (engaged) pause(); }
     function preventGesture(e) { e.preventDefault(); }
     function onTouchStart(e) { enableTouch(); if (e.touches && e.touches.length > 1) e.preventDefault(); }
     function onContextMenu(e) { e.preventDefault(); }
@@ -2857,9 +3159,7 @@
     pauseDim.querySelector('[data-quit]').addEventListener('click', () => action('quit'));
     pauseDim.addEventListener('mousedown', (e) => e.preventDefault());
     pauseBtn.addEventListener('mousedown', (e) => e.preventDefault());
-    nextBtn.addEventListener('click', () => action('advance'));
     noticeEl.addEventListener('pointerdown', (e) => { if (canAdvanceManually()) { e.preventDefault(); e.stopPropagation(); action('advance'); } });
-    nextBtn.addEventListener('mousedown', (e) => e.preventDefault());
     dpad.addEventListener('pointerdown', dpadDown);
     dpad.addEventListener('pointermove', dpadMove);
     dpad.addEventListener('pointerup', dpadUp);
@@ -2877,6 +3177,7 @@
     root.addEventListener('gesturestart', preventGesture);
     root.addEventListener('contextmenu', onContextMenu);
     global.addEventListener('keydown', onKeyDown);
+    global.addEventListener('keyup', onKeyUp);
     document.addEventListener('pointerdown', onPointerDownDoc, true);
     document.addEventListener('visibilitychange', onVisibility);
     global.addEventListener('blur', onBlur);
@@ -2903,6 +3204,7 @@
         stopHold();
         global.cancelAnimationFrame(rafId);
         global.removeEventListener('keydown', onKeyDown);
+        global.removeEventListener('keyup', onKeyUp);
         document.removeEventListener('pointerdown', onPointerDownDoc, true);
         document.removeEventListener('visibilitychange', onVisibility);
         global.removeEventListener('blur', onBlur);
@@ -2926,9 +3228,10 @@
         deathStats, humanDeaths,
         setNoAI(v) { for (const s of snakes) s.noAI = !!v; },
         setRound(v) { roundNumber = v; applyRound(); },
-        golden, spawnGolden, get phaseSpores() { return phaseSpores; }, get totalScore() { return totalScore; }, get goalMet() { return goalMet; },
+        powerups, spawnPowerup, heart, spawnHeart, actionPress, activateAbility, setSpaceHeld(v) { spaceHeld = !!v; },
+        get powerupTimer() { return powerupTimer; }, set powerupTimer(v) { powerupTimer = v; }, set heartTimer(v) { heartTimer = v; }, get phaseSpores() { return phaseSpores; }, get totalScore() { return totalScore; }, get goalMet() { return goalMet; },
         canAdvance: () => canAdvanceManually(), collectScore, advancePhase, get overtimeSteps() { return overtimeSteps; }, setPhaseTime(v) { phaseTime = v; },
-        setRingImmediate, RING_MASK, get ringPending() { return ringPending; }, get goldenTimer() { return goldenTimer; }, set goldenTimer(v) { goldenTimer = v; },
+        setRingImmediate, RING_MASK, get ringPending() { return ringPending; }, 
         get startRound() { return startRound; }, setStartRound,
         skipCountdown() { if (state === 'countdown') { countdownMs = 0; step(STEP_MS); } },
         advance(ms) { let t = 0; while (t < ms) { step(STEP_MS); t += STEP_MS; } },

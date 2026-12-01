@@ -40,8 +40,8 @@ Embed safety: all CSS is scoped under `.ag-root`, and the only global is `window
 Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 
 ## Controls
-- **Desktop:** Arrow keys or WASD to steer, including turning straight around. Space fires. **ENTER** moves to the next phase once you've reached the goal. **Z** (or P / Esc), or the PAUSE button under the arena, pauses and resumes. 1–4 picks a color.
-- **Touch** (switches on automatically): a D-pad for the left thumb (or swipe the arena) and a FIRE button for the right thumb. To move on, tap the bouncing **PHASE COMPLETE** banner or the **NEXT PHASE ▸** button under the arena.
+- **Desktop:** Arrow keys or WASD to steer, including turning straight around. **Space** uses power-ups (see below). Without one it does nothing. **ENTER** moves to the next phase once you've reached the goal. **Z** (or P / Esc), or the PAUSE button under the arena, pauses and resumes. 1–4 picks a color.
+- **Touch** (switches on automatically): a D-pad for the left thumb (or swipe the arena) and an **ACTION** button for the right thumb (same as Space). To move on, tap the bouncing **PHASE COMPLETE** banner or the **NEXT PHASE ▸** button under the arena.
 
 ## Setup
 **Choose a color → starting phase (− PHASE N +, from 1 to 10; Phase 1 is the default) → PLAY.** There are no difficulty settings: difficulty comes from the phase.
@@ -56,6 +56,7 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
 
 - **Screen layout** (everything sits outside the arena):
   - Top: **PHASE** on the left, **LIVES** (hearts) on the right. A ★ timer appears there while you're immune.
+  - Below the arena, in the center: the **power-up inventory**. It shows the active ability with its time left, then your stored power-ups in pickup order, with a "PRESS SPACE TO USE" or "TAP ACTION" hint. It shows "NO POWER-UPS" when empty.
   - Below the arena: the **PAUSE** button on the left (it turns into RESUME while paused) and the big **spore counter** on the right, with **GOAL: 25** under it. In Phase 10 it says **UNLIMITED** instead.
 - **The spore counter** is its own number, separate from your length.
   - Every phase starts it at 0.
@@ -85,16 +86,19 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
 
 ## Rules
 - Eat spores in your own color: +1 segment. Other colors: −1, but never below 1 and never fatal.
-- Firing costs 1 segment and needs a length of at least 2. With only 1 segment the button does nothing. A shot strips 2 segments from whoever it hits, or costs a life if the target is only a head.
+- **Shooting is only possible during Free Fire (C).** Each shot still costs 1 segment and needs a length of at least 2. A shot strips 2 segments from whoever it hits, or costs a life if the target is only a head.
 - **Collisions:** the longer snake wins. The loser loses a life, and the winner loses length equal to the loser's (never below 1). Equal lengths: both lose a life.
 - **Turning around:** the head walks back along its own body, which folds behind it and then straightens out. You don't lose, gain or skip any segments, and you can't crash into yourself while doing it.
 - **Full moon** (center): +3 length. It comes back 20 s after someone takes it.
-- **Golden mushroom** (appears at random safe spots every ~30 s and fades after 12 s): **8 s of immunity**.
-  - Rivals and Boredom can't hurt you.
-  - Shots bounce off.
-  - You win every bump at no cost.
-  - A rainbow shimmer and a ring around your head count down your immunity, and both flicker in the last 2 seconds.
-  - Walls and running into yourself still count.
+- **Power-up mushrooms** are white with a gold rim and a big letter. They appear at random safe spots about every 27 s, up to 2 at a time, and fade after 14 s. Picking one up only **stores** it (up to 6). Space uses them one at a time, in order:
+  - **A – Invincibility** (8 s): rainbow shimmer. Rivals, shots and Boredom can't hurt you, and you win every bump at no cost. Walls and running into yourself still count.
+  - **B – Bomb:** drops a bomb in your color where you are, with a 2.5 s countdown and a 3.2-cell blast. It hurts rivals the same way Boredom does, but never you. Taking a rival's life with it earns +5.
+  - **C – Free Fire** (10 s): tap Space to shoot.
+  - **D – Speed Boost** (8 s): hold Space to move 1.8× faster.
+  - While A, C or D is running, Space controls that ability and never uses the next stored one.
+  - Stored power-ups carry over into the next phase. Active ones end when the phase changes or you lose a life.
+  - Rivals collect power-ups too. They use A, C and D right away and save B until someone gets close. Rivals can only shoot during Free Fire as well.
+- **Hearts:** a rare heart in one player's color appears about every 75 s and lasts 15 s. Only that player can take it, and it gives **+1 life**, even above 4. It doesn't change length or points. Each new phase still resets everyone to 4 lives.
 - **Boredom:** storm circles with a countdown. When one detonates, a snake whose head is inside loses a life, and any body part still inside is blown off. Immunity and the brief shield after respawning both protect you.
   - Bombs never cover more than 20% of the arena, never overlap, and never land on a respawn corner.
   - The countdown always leaves time to walk out from the center.
@@ -115,7 +119,7 @@ Every balance value is in the **`BALANCE`** block near the top of `src/arena-gam
 | Speed | `baseTickMs`, `gentlePhases`, `tickStepMs`, `minTickMs` |
 | Spores | `spores.max`, `start`, `spawnMs`, `lifeMs` |
 | Boredom | the `bomb.*` group |
-| Power-ups | `moon.*`, `golden.*` |
+| Power-ups | `moon.*`; `powerups.*` (`intervalMs`, `lifetimeMs`, `maxOnBoard`, `weights`, `inventoryMax`); `abilities.A/B/C/D` (durations, bomb radius and countdown, `speedFactor`, `costsSegment`, `cooldownMs`), `abilities.activationLockMs`; `hearts.*` |
 | Look | `headScale` |
 
 `roundSettings(phase)` turns these values into one phase's settings. Both natural progression and a chosen starting phase use it.
