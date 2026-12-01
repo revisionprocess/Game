@@ -35,7 +35,7 @@ Embed safety: all CSS is scoped under `.ag-root`, and the only global is `window
 Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 
 ## Controls
-- **Desktop:** Arrow keys or WASD to steer · Space to fire · P or Esc to pause · 1–4 to pick a color · Enter to start or play again.
+- **Desktop:** Arrow keys or WASD to steer · Space to fire · **Z** (or P / Esc) to pause and resume · 1–4 to pick a color · Enter to start or play again.
 - **Touch** (switches on automatically): a D-pad for the left thumb (slide your thumb to change direction, or swipe on the arena) and a FIRE button for the right thumb.
 
 ## Rules (as implemented)
@@ -47,7 +47,47 @@ Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 - **Golden mushroom** in the center: +3 segments, comes back after 20 s (a countdown ring is shown).
 - **Center ring:** a symmetric ring with 4 openings. Running into it doesn't kill: you slide sideways toward the nearest opening, or reverse if you're boxed in.
 - **Edges:** left and right wrap around. The top and bottom walls cost a life, except the purple gates in the middle, which wrap top↔bottom.
-- The last snake standing wins. **Play Again** starts the next round (the round counter is top-right).
+- The last snake standing wins.
+
+## Rounds & difficulty
+A run starts at **Round 1**. Win a round to move on to the next one (**Next Round**). If you lose, the run is over, and **New Game** always restarts at a clean Round 1. Quitting or changing color also starts a new run.
+
+| Round | Boredom | Opponents | Speed (ms per step) |
+|---|---|---|---|
+| 1 | none | Easy | 130 |
+| 2 | introduced (1 at a time, r 3.2) | Easy | 130 |
+| 3 | active | Normal | 130 |
+| 4 | up to 2 at once | Hard | 122 |
+| 5 | up to 2 | Expert | 114 |
+| 6 | up to 3 | Master | 106 |
+| 7+ | bigger, more often | Legend (cap) | −8 per round, capped at 88 |
+
+## Boredom
+Storm circles appear with a countdown in the middle. As the timer runs down they pulse faster and the outline turns red. When the countdown hits zero the circle detonates:
+- Any snake whose **head** is inside loses a life. This includes snakes that are briefly invincible after respawning.
+- If the head got out but part of the body is still inside, that part of the body is blown off.
+- Snakes outside the circle are untouched. The circle is only dangerous at the moment it detonates.
+
+Fairness rules:
+- One bomb never covers more than 20% of the arena.
+- Bombs stay inside the arena and never overlap each other.
+- Bombs never land on a respawn corner.
+- Each round starts with a 6-second quiet period.
+- The countdown is always long enough to walk out from the very center.
+- When you lose a life, all active bombs are cleared.
+
+## Tuning
+Everything for round progression is in `ROUND_TUNING`, near the top of `src/arena-game.js`:
+
+- `aiStartRound`
+- `baseTickMs`, `speedStartRound`, `tickStepMs`, `minTickMs`
+- `bomb.startRound`, `firstDelayMs`
+- `baseIntervalMs`, `intervalStepMs`, `minIntervalMs`
+- `baseRadius`, `radiusStep`, `maxAreaFraction`, `radiusJitter`
+- `baseCountdownMs`, `countdownStepMs`, `minCountdownMs`, `escapeMarginMs`
+- `maxActiveByRound`, `detonationMs`
+
+AI skill levels are in the `DIFFICULTY` table. `roundSettings(round)` turns these values into the settings for each round.
 
 ## Changes from the original
 - Full rewrite. Fixed-timestep simulation (60 Hz, snake step every 130 ms) with interpolated rendering. Pooled particles, shots and spores. Pre-rendered sprites.
@@ -55,8 +95,8 @@ Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 - Starting length is now **3** instead of 1, so you can fire right away.
 - Shots now hit directly (2 segments) and no longer do area damage when they expire. Shots that collide cancel each other out.
 - Bounces off the ring are a predictable slide instead of a backtrack.
-- **Removed:** "boredom" explosions, bonus heart pickups and the loading/title splash (branding). The center ring and time-based AI aggression give the pressure instead. Either feature can be added back.
-- **AI:** BFS pathfinding with flood-fill safety checks. It dodges shots, avoids longer rivals, hunts much shorter ones (any body part counts), goes for the golden mushroom and fires when a rival is in its line. Difficulty steps up with your win streak (Easy → Master). In a long match the AI gets more aggressive over time so it doesn't stall. Easy AI goes easier on the human player.
+- **Removed:** bonus heart pickups and the loading/title splash (branding). Boredom came back in a reworked form (see above).
+- **AI:** BFS pathfinding with flood-fill safety checks. It dodges shots, avoids longer rivals, hunts much shorter ones (any body part counts), goes for the golden mushroom and fires when a rival is in its line. It avoids Boredom zones and walks out of them before they detonate. Difficulty is set by the round number. Within a single match the AI also gets more aggressive over time, so matches don't stall. The easier levels go easier on the human player.
 - Pauses automatically when the tab is hidden or the window loses focus.
 
 ## Still to test on real devices
