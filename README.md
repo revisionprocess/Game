@@ -40,38 +40,38 @@ Embed safety: all CSS is scoped under `.ag-root`, and the only global is `window
 Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 
 ## Controls
-- **Desktop:** Arrow keys or WASD to steer, including **turning straight around**. Space fires. **Z** (or P / Esc) pauses and resumes. **N** moves on to Phase 2 after you chose "Continue playing". 1–4 picks a color, and Enter starts or plays again.
-- **Touch** (switches on automatically): a D-pad for the left thumb (slide your thumb to change direction, or swipe on the arena) and a FIRE button for the right thumb.
+- **Desktop:** Arrow keys or WASD to steer, including turning straight around. Space fires. **ENTER** moves to the next phase once you've reached the goal. **Z** (or P / Esc) pauses and resumes. 1–4 picks a color.
+- **Touch** (switches on automatically): a D-pad for the left thumb (or swipe the arena) and a FIRE button for the right thumb. To move on, tap the bouncing **PHASE COMPLETE** banner or the **PHASE N ▸** button at the top.
 
 ## Setup
-**Choose a color → difficulty (EASY · MEDIUM · HARD; Medium is the default) → starting phase (− PHASE N +; Phase 1 is the default) → PLAY.**
-The Game Over screen has the same difficulty slider (it keeps your last choice) and the phase picker (always back at Phase 1). PLAY restarts with the same color.
-Starting on a higher phase uses exactly the settings you'd have if you'd played up to it, and every new game starts from a clean state.
+**Choose a color → starting phase (− PHASE N +, from 1 to 10; Phase 1 is the default) → PLAY.** There are no difficulty settings: difficulty comes from the phase.
+The Game Over screen shows your **score** and the phase you reached, plus the phase picker (always back at Phase 1). PLAY restarts with the same color.
 
-## Phases
-| Phase | What happens |
-|---|---|
-| 1 – Growth | No center ring, no Boredom, passive rivals that never shoot at or hunt you. Collect **10** of your spores. Then the game pauses and shows **PHASE 1 COMPLETE**: *Enter Phase 2* or *Continue playing*. If you continue, a **PHASE 2 ▸** button (or N) is there whenever you're ready. |
-| 2 – Competition | The stone ring (the "cornucopia") rises around the center, cell by cell as each spot becomes free. Rivals get a little bolder. |
-| 3 – Boredom | Boredom storms start: one at a time, a 6 s countdown, small circles. |
-| 4+ | Everything ramps smoothly: rival skill, speed, and bomb frequency, size, count and countdown. |
+## Phases & scoring
+There are exactly 10 phases. Each one has its own spore goal, and its counter starts at 0:
 
-- **Phase goal** (shown top-right next to the phase number): collect your own-color spores. Phase 1 needs 10, Phase 2 needs 12, then +2 per phase up to 40. The full moon counts as 3.
-- Being the last snake standing also completes a phase.
-- Your length and lives carry over between phases. Eliminated rivals return with full lives at the start of each phase.
-- You get +1 life every 5 phases (max 6).
+| Phase | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Spore goal | 25 | 50 | 75 | 100 | 125 | 150 | 175 | 200 | 225 | endless |
+
+- **Phase spores** (top bar, "SPORES 12/25") count your own-color spores in this phase.
+- **Score** counts them for the whole game.
+- Wrong-color spores and the full moon don't count toward either.
+- Reaching the goal **doesn't** move you on and doesn't pause the game. A bouncing **PHASE N COMPLETE! / PRESS ENTER FOR PHASE N+1** banner appears, and you can press ENTER whenever you like, or keep playing and scoring.
+- Moving on:
+  - increases the phase
+  - resets the phase spores to 0
+  - **refills your lives to 4**
+  - keeps your score and length
+  - raises the difficulty
+- **Phase 10 is the final, endless phase.** A one-time **FINAL PHASE / SURVIVE AS LONG AS YOU CAN** message appears, and Boredom and rivals keep intensifying every 45 s. There is no Phase 11.
+- What each phase introduces:
+  - Phase 1: no ring, passive rivals.
+  - Phase 2: the stone ring rises.
+  - Phase 3: Boredom storms start.
+  - After that, rivals, speed and Boredom ramp up every phase.
+- If you knock out every rival, they come back after 5 s. Eliminated rivals also return at the start of each new phase.
 - The game ends when you run out of lives.
-
-Intended feel (bands shown in the phase picker):
-- Phases 1–3: Gentle
-- Phases 4–6: Rising
-- Phases 7–10: Challenging
-- Phases 11–15: Difficult
-- Phases 16–20: Brutal
-- Phases 21–25: Relentless
-- Phases 26+: Legendary
-
-Rival skill keeps rising until Phase 30, then holds.
 
 ## Rules
 - Eat spores in your own color: +1 segment. Other colors: −1, but never below 1 and never fatal.
@@ -79,7 +79,7 @@ Rival skill keeps rising until Phase 30, then holds.
 - **Collisions:** the longer snake wins. The loser loses a life, and the winner loses length equal to the loser's (never below 1). Equal lengths: both lose a life.
 - **Turning around:** the head walks back along its own body, which folds behind it and then straightens out. You don't lose, gain or skip any segments, and you can't crash into yourself while doing it.
 - **Full moon** (center): +3 length. It comes back 20 s after someone takes it.
-- **Golden mushroom** (appears at random safe spots every ~24 s and fades after 12 s): **8 s of immunity**.
+- **Golden mushroom** (appears at random safe spots every ~30 s and fades after 12 s): **8 s of immunity**.
   - Rivals and Boredom can't hurt you.
   - Shots bounce off.
   - You win every bump at no cost.
@@ -96,17 +96,19 @@ Every balance value is in the **`BALANCE`** block near the top of `src/arena-gam
 
 | Area | Settings |
 |---|---|
-| Phase goals | `phase1Goal`, `phaseGoalBase` / `Step` / `Max` |
+| Phases | `phaseGoals` (phases 1–9), `finalPhase` |
 | Phase features | `ringFromPhase`, `bombsFromPhase`, `phase1PassiveAI` |
-| Between phases | `reviveRivalsEachPhase`, `lifeBonusEveryPhases`, `maxLives` |
-| Difficulty modes | `modes.easy` / `medium` / `hard`: `phaseScale` (how fast pressure grows), bomb countdown and interval multipliers, top speed, golden mushroom frequency |
-| Rival strength | `curvePhases`, `curveExponent`, `aiFrom` → `aiTo` (aggression, shooting, dodging, how far they'll chase the golden mushroom), `aiRampEveryMs`, `aiRampMax` |
-| Speed | `baseTickMs`, `gentlePhases`, `tickStepMs` |
-| Boredom | the `bomb.*` group: interval, radius, 20% cap, countdown, max at once |
-| Power-ups | `moon.growth`, `moon.respawnMs`, `golden.intervalMs`, `golden.lifetimeMs`, `golden.immunityMs`, `golden.warnMs` |
+| Between phases | `restoreLivesOnAdvance`, `reviveRivalsEachPhase`, `rivalReturnMs` |
+| Difficulty curve | `phaseWeight` (how far each phase moves along the curve), `curvePhases`, `curveExponent`, `aiFrom` → `aiTo` |
+| Endless Phase 10 | `finalRampEveryMs`, `finalRampStep`, `finalRampMax` |
+| Rival boldness within a phase | `aiRampEveryMs`, `aiRampMax` |
+| Speed | `baseTickMs`, `gentlePhases`, `tickStepMs`, `minTickMs` |
+| Spores | `spores.max`, `start`, `spawnMs`, `lifeMs` |
+| Boredom | the `bomb.*` group |
+| Power-ups | `moon.*`, `golden.*` |
 | Look | `headScale` |
 
-`roundSettings(phase, mode)` turns these values into the settings for one phase. Both natural progression and a chosen starting phase use it.
+`roundSettings(phase)` turns these values into one phase's settings. Both natural progression and a chosen starting phase use it.
 
 ## Changes from the original
 - Full rewrite. Fixed-timestep simulation (60 Hz, snake step every 130 ms) with interpolated rendering. Pooled particles, shots and spores. Pre-rendered sprites.

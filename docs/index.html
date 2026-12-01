@@ -50,10 +50,7 @@
   const SHOT_DAMAGE = 2;          // segments removed on hit
   const SHOT_COOLDOWN_MS = 420;
 
-  const SPORE_MAX = 20;
-  const SPORE_START = 12;
-  const SPORE_SPAWN_MS = 650;
-  const SPORE_LIFE_MS = 30000;
+  // Spore numbers live in BALANCE.spores (below).
 
 
   const RING_MIN = 4.55;          // central ring obstacle radius band (cells)
@@ -88,45 +85,47 @@
   // 3+ = Boredom; pressure then ramps smoothly up to phase 30 (and holds).
   // ====================================================================
   const BALANCE = {
-    // --- phase goals (own-color spores collected this phase; the full moon counts as its growth) ---
-    phase1Goal: 10,               // Phase 1: collect this many, then the "Phase 1 complete" menu appears
-    phaseGoalBase: 12,            // Phase 2 goal
-    phaseGoalStep: 2,             // +this per later phase
-    phaseGoalMax: 40,
-    // Being the last snake standing also completes a phase.
+    // --- phases: exactly 10. Goal = own-color spores collected in that phase. Phase 10 is endless. ---
+    phaseGoals: [25, 50, 75, 100, 125, 150, 175, 200, 225],   // phases 1–9
+    finalPhase: 10,
+    // Reaching a goal unlocks ENTER (or the on-screen button) to move on; play continues meanwhile.
 
     // --- what each phase introduces ---
     ringFromPhase: 2,             // the center ring ("cornucopia") rises in this phase
     bombsFromPhase: 3,            // Boredom starts here
     phase1PassiveAI: true,        // Phase 1 rivals never shoot at or hunt the player
 
-    // --- rewards between phases ---
+    // --- between phases ---
+    restoreLivesOnAdvance: true,  // entering a new phase refills your lives to START_LIVES
     reviveRivalsEachPhase: true,  // eliminated rivals come back with full lives when a new phase starts
-    lifeBonusEveryPhases: 5,      // +1 life each time you complete this many phases
-    maxLives: 6,
+    rivalReturnMs: 5000,          // if you knock every rival out, they come back after this long
 
-    // --- difficulty modes (setup slider) ---
-    modes: {
-      easy:   { label: 'Easy',   phaseScale: 0.7, bombCountdownMul: 1.3,  bombIntervalMul: 1.35, minTickMs: 104, goldenIntervalMul: 0.8 },
-      medium: { label: 'Medium', phaseScale: 1.0, bombCountdownMul: 1.0,  bombIntervalMul: 1.0,  minTickMs: 94,  goldenIntervalMul: 1.0 },
-      hard:   { label: 'Hard',   phaseScale: 1.3, bombCountdownMul: 0.85, bombIntervalMul: 0.8,  minTickMs: 86,  goldenIntervalMul: 1.25 }
-    },
-    defaultMode: 'medium',
+    // --- difficulty: one progression for everyone, driven by the phase ---
+    // Each phase counts as `phaseWeight` steps on the internal 1..curvePhases difficulty curve
+    // (Phase 1 = 1, Phase 10 = 19). In the endless Phase 10 pressure keeps building:
+    phaseWeight: 2.0,
+    finalRampEveryMs: 45000,      // every this long in Phase 10...
+    finalRampStep: 1,             // ...the curve moves up this much...
+    finalRampMax: 30,             // ...up to this point
+
+    // --- spores ---
+    spores: { max: 24, start: 14, spawnMs: 520, lifeMs: 30000 },
 
     // --- overall scaling: AI strength goes from `aiFrom` (phase 1) to `aiTo` (phase `curvePhases`) ---
     curvePhases: 30,
     curveExponent: 1.15,          // >1 = gentler early, steeper late
-    aiFrom: { goldenRange: 6, shootChance: 0.05, shootRange: 6,  shootMinLen: 7, dodge: 0.30, mistake: 0.16, noise: 36, huntAdv: 10, huntMin: 14, humanShotFactor: 0.2, humanHuntPenalty: 100 },
-    aiTo:   { goldenRange: 60, shootChance: 0.85, shootRange: 14, shootMinLen: 3, dodge: 0.99, mistake: 0.00, noise: 4,  huntAdv: 2,  huntMin: 5,  humanShotFactor: 1.0, humanHuntPenalty: 0 },
+    aiFrom: { goldenRange: 6, shootChance: 0.05, shootRange: 6,  shootMinLen: 7, dodge: 0.30, mistake: 0.16, noise: 36, huntAdv: 10, huntMin: 14, humanShotFactor: 0.2, humanHuntPenalty: 120 },
+    aiTo:   { goldenRange: 60, shootChance: 0.85, shootRange: 14, shootMinLen: 3, dodge: 0.99, mistake: 0.00, noise: 4,  huntAdv: 2,  huntMin: 5,  humanShotFactor: 1.0, humanHuntPenalty: 40 },
     aiRampEveryMs: 40000,         // within one phase, rivals get a little bolder every this long...
     aiRampMax: 2,                 // ...up to this many steps (stops stalemates)
     // labels shown in the phase picker (by phase number)
-    bands: [[3, 'Gentle'], [6, 'Rising'], [10, 'Challenging'], [15, 'Difficult'], [20, 'Brutal'], [25, 'Relentless'], [Infinity, 'Legendary']],
+    bands: [[2, 'Gentle'], [4, 'Rising'], [6, 'Challenging'], [8, 'Difficult'], [9, 'Brutal'], [Infinity, 'Final']],
 
     // --- game speed: ms per snake step (lower = faster) ---
     baseTickMs: 135,
     gentlePhases: 3,              // no speed-up before this phase
-    tickStepMs: 1.8,              // faster by this per (effective) phase after that, down to the mode's minTickMs
+    tickStepMs: 1.8,              // faster by this per curve step after that...
+    minTickMs: 94,                // ...down to this top speed
 
     // --- Boredom Bombs ---
     bomb: {
@@ -145,7 +144,7 @@
     moon: { growth: 3, respawnMs: 20000 },
 
     // --- Golden Mushroom (temporary immunity) ---
-    golden: { firstDelayMs: 12000, intervalMs: 24000, lifetimeMs: 12000, immunityMs: 8000, warnMs: 2000 },
+    golden: { firstDelayMs: 12000, intervalMs: 30000, lifetimeMs: 12000, immunityMs: 8000, warnMs: 2000 },
 
     // --- look ---
     headScale: 1.12               // head size in cells (a body segment is ~0.9)
@@ -153,40 +152,37 @@
   const BOMB_MAX_RADIUS = Math.sqrt(BALANCE.bomb.maxAreaFraction * COLS * ROWS / Math.PI);
 
   function phaseGoal(phase) {
-    if (phase <= 1) return BALANCE.phase1Goal;
-    return Math.min(BALANCE.phaseGoalMax, BALANCE.phaseGoalBase + (phase - 2) * BALANCE.phaseGoalStep);
+    return phase >= BALANCE.finalPhase ? Infinity : BALANCE.phaseGoals[Math.max(1, phase) - 1];
   }
 
-  // One function turns (phase, mode) into every phase-dependent setting.
+  // One function turns a phase (plus any Phase-10 overtime) into every phase-dependent setting.
   // Used both for natural progression and for a chosen starting phase.
-  function roundSettings(round, modeKey) {
+  function roundSettings(round, overtimeSteps) {
     const B = BALANCE, BB = B.bomb;
-    const mode = B.modes[modeKey] || B.modes[B.defaultMode];
-    const r = Math.max(1, round | 0);
-    const eff = 1 + (r - 1) * mode.phaseScale;                        // effective phase for scaling
+    const r = Math.min(B.finalPhase, Math.max(1, round | 0));
+    const eff = Math.min(Math.max(B.finalRampMax, 1 + (r - 1) * B.phaseWeight), 1 + (r - 1) * B.phaseWeight + (overtimeSteps || 0) * B.finalRampStep);
     const t = Math.pow(Math.min(1, (eff - 1) / (B.curvePhases - 1)), B.curveExponent);
     const ai = {};
     for (const key in B.aiFrom) ai[key] = B.aiFrom[key] + (B.aiTo[key] - B.aiFrom[key]) * t;
     for (const key of ['shootRange', 'shootMinLen', 'huntAdv', 'huntMin', 'goldenRange']) ai[key] = Math.round(ai[key]);
     ai.name = B.bands.find((b) => r <= b[0])[1];
     if (r === 1 && B.phase1PassiveAI) { ai.humanShotFactor = 0; ai.humanHuntPenalty = 10000; }
-    const tickMs = Math.round(Math.max(mode.minTickMs, B.baseTickMs - Math.max(0, eff - B.gentlePhases) * B.tickStepMs));
-    const k = Math.max(0, eff - B.bombsFromPhase);                    // effective phases of Boredom so far
+    const tickMs = Math.round(Math.max(B.minTickMs, B.baseTickMs - Math.max(0, eff - B.gentlePhases) * B.tickStepMs));
+    const k = Math.max(0, eff - (1 + (B.bombsFromPhase - 1) * B.phaseWeight));   // curve steps of Boredom so far
     const bombs = {
       enabled: r >= B.bombsFromPhase,
-      intervalMs: Math.round(Math.max(BB.minIntervalMs, BB.baseIntervalMs - k * BB.intervalStepMs) * mode.bombIntervalMul),
+      intervalMs: Math.round(Math.max(BB.minIntervalMs, BB.baseIntervalMs - k * BB.intervalStepMs)),
       radius: Math.min(BOMB_MAX_RADIUS, BB.baseRadius + k * BB.radiusStep),
       maxActive: Math.min(BB.maxActiveCap, BB.maxActiveBase + Math.floor(k / BB.maxActiveEveryPhases)),
       countdownMs: 0
     };
-    bombs.countdownMs = Math.round(Math.max(BB.minCountdownMs * mode.bombCountdownMul,
-      Math.max(BB.minCountdownMs, BB.baseCountdownMs - k * BB.countdownStepMs) * mode.bombCountdownMul,
+    bombs.countdownMs = Math.round(Math.max(BB.minCountdownMs, BB.baseCountdownMs - k * BB.countdownStepMs,
       Math.ceil(bombs.radius + 1) * tickMs + BB.escapeMarginMs));
     return {
-      round: r, phase: r, mode: modeKey in B.modes ? modeKey : B.defaultMode, ai, aiLevel: t, tickMs, bombs,
+      round: r, phase: r, ai, aiLevel: t, tickMs, bombs, eff,
       ring: r >= B.ringFromPhase,
       goal: phaseGoal(r),
-      goldenIntervalMs: Math.round(B.golden.intervalMs * mode.goldenIntervalMul)
+      goldenIntervalMs: B.golden.intervalMs
     };
   }
 
@@ -288,21 +284,31 @@
 .ag-rs-val{min-width:150px;font-size:22px;font-weight:900;letter-spacing:.08em}
 .ag-rs-val b{color:#ffd23f;font-size:34px;margin-left:6px}
 .ag-rs-info{font-size:12px;opacity:.7;margin-top:6px;min-height:15px}
-.ag-modesel{padding-bottom:12px}
-.ag-slider{position:relative;display:grid;grid-template-columns:repeat(3,1fr);margin:2px 6px 0;height:44px;border-radius:999px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.12)}
-.ag-knob{position:absolute;top:3px;bottom:3px;left:calc(3px + var(--i) * (100% - 6px) / 3);width:calc((100% - 6px) / 3);border-radius:999px;background:#ffd23f;box-shadow:0 2px 0 #b08a12;transition:left .18s}
-.ag-mode{position:relative;z-index:1;border:none;background:none;color:rgba(255,255,255,.75);font:900 14px system-ui,sans-serif;letter-spacing:.08em;cursor:pointer}
-.ag-mode.ag-on{color:#1a1305}
 .ag-goal{flex:0 0 auto;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:3px;min-width:calc(var(--ag-hud)*1.5);height:calc(var(--ag-hud) - 10px);padding:0 8px;border-radius:12px;background:rgba(255,255,255,.05);line-height:1;text-align:center}
 .ag-goal small{font-size:max(9px,calc(var(--ag-hud)*.15));font-weight:800;letter-spacing:.12em;opacity:.8}
 .ag-goal b{font-size:calc(var(--ag-hud)*.3);font-weight:900}
 .ag-goal i{display:block;height:4px;border-radius:2px;background:rgba(255,255,255,.15);overflow:hidden}
 .ag-goal i span{display:block;height:100%;width:0;background:#37d06e;transition:width .2s}
+.ag-goal.ag-met i span{background:#ffd23f}
+.ag-goal.ag-met b{color:#ffd23f}
+.ag-score b{color:#fff}
+.ag-notice{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 20px;border-radius:16px;background:rgba(12,14,20,.82);border:2px solid #ffd23f;box-shadow:0 6px 24px rgba(0,0,0,.45);text-align:center;white-space:nowrap;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s,visibility 0s linear .25s;z-index:3}
+.ag-notice.ag-show{opacity:1;visibility:visible;transition:opacity .25s;animation:ag-bounce 1.1s ease-in-out infinite}
+.ag-notice.ag-tap{pointer-events:auto;cursor:pointer}
+.ag-notice b{font-size:20px;font-weight:900;letter-spacing:.06em;color:#ffd23f}
+.ag-notice span{font-size:13px;font-weight:800;letter-spacing:.1em;color:#fff}
+.ag-notice.ag-final{border-color:#ff6b5c}
+.ag-notice.ag-final b{color:#ff8a7a}
+@keyframes ag-bounce{0%,100%{transform:translate(-50%,0)}50%{transform:translate(-50%,-8px)}}
+@media (prefers-reduced-motion:reduce){.ag-notice.ag-show{animation:none}}
+.ag-narrow .ag-notice b{font-size:16px}
+.ag-narrow .ag-notice span{font-size:11px}
 .ag-nextbtn{flex:0 0 auto;height:calc(var(--ag-hud) - 16px);padding:0 12px;border-radius:10px;border:2px solid #37d06e;background:rgba(55,208,110,.15);color:#fff;font:900 calc(var(--ag-hud)*.22) system-ui,sans-serif;cursor:pointer;white-space:nowrap}
 .ag-nextbtn[hidden]{display:none}
 .ag-imm{color:#ffd23f;font-weight:900}
 .ag-narrow .ag-goal{min-width:0;padding:0 5px}
 .ag-narrow .ag-goal small{display:none}
+.ag-narrow .ag-score small{display:block;font-size:8px;letter-spacing:.06em}
 .ag-narrow .ag-nextbtn{padding:0 6px}
 .ag-win{font-size:40px;font-weight:900;margin:4px 0 2px}
 .ag-narrow .ag-hud{gap:4px;padding:0 4px}
@@ -636,12 +642,13 @@
     root.innerHTML = `
       <div class="ag-hud">
         <div class="ag-players"></div>
-        <div class="ag-goal" aria-label="Phase goal"><small>COLLECT</small><b>0/10</b><i><span></span></i></div>
+        <div class="ag-goal" aria-label="Phase spores"><small>SPORES</small><b>0/25</b><i><span></span></i></div>
+        <div class="ag-goal ag-score" aria-label="Total score"><small>SCORE</small><b>0</b></div>
         <button class="ag-nextbtn" tabindex="-1" hidden>PHASE 2 ▸</button>
         <button class="ag-iconbtn ag-pausebtn" tabindex="-1" aria-label="Pause">II</button>
         <div class="ag-round" aria-label="Phase"><small>PHASE</small><b>1</b></div>
       </div>
-      <div class="ag-stage"><canvas class="ag-canvas"></canvas><div class="ag-toast"></div></div>
+      <div class="ag-stage"><canvas class="ag-canvas"></canvas><div class="ag-toast"></div><div class="ag-notice" role="status"><b></b><span></span></div></div>
       <div class="ag-touch">
         <div class="ag-dpad"><span class="ag-u">▲</span><span class="ag-r">▶</span><span class="ag-d">▼</span><span class="ag-l">◀</span></div>
         <button class="ag-fire" tabindex="-1">FIRE</button>
@@ -664,6 +671,8 @@
     const pauseBtn = $('.ag-pausebtn');
     const goalEl = $('.ag-goal b');
     const goalBar = $('.ag-goal i span');
+    const scoreEl = $('.ag-score b');
+    const noticeEl = $('.ag-notice');
     const nextBtn = $('.ag-nextbtn');
 
     // ------------------------------------------------------------------
@@ -675,8 +684,7 @@
     let screen = null;             // which overlay is visible
     let selectedColor = null;
     let roundNumber = 1;           // = current PHASE
-    let mode = BALANCE.defaultMode; // difficulty slider: easy | medium | hard
-    let settings = roundSettings(1, mode);
+    let settings = roundSettings(1);
     let tickMs = settings.tickMs;
     let bombTimer = 0;
     let countdownMs = 0;
@@ -686,9 +694,13 @@
     let sporeTimer = 0;
     let powerAvailable = true;     // full moon at the center
     let powerTimer = 0;
-    let phaseUnits = 0;            // own-color units the player collected this phase
+    let phaseSpores = 0;           // qualifying (own-color) spores the player collected this phase
+    let totalScore = 0;            // qualifying spores collected over the whole game
+    let goalMet = false;           // phase goal reached -> ENTER moves on
+    let finalNoticeMs = 0;         // one-time "FINAL PHASE" message
+    let overtimeSteps = 0;         // Phase 10 pressure build-up
+    let rivalReturnMs = -1;
     let phaseTime = 0;             // ms spent in the current phase
-    let phase1MenuShown = false;
     let phaseBannerMs = 0;
     let ringPending = false;       // ring is switching on: cells rise as they become free
     const golden = { active: false, x: 0, y: 0, age: 0 };
@@ -721,7 +733,7 @@
 
     // Spores: fixed pool
     const spores = [];
-    for (let i = 0; i < SPORE_MAX; i++) spores.push({ active: false, x: 0, y: 0, color: 'red', age: 0, phase: 0 });
+    for (let i = 0; i < BALANCE.spores.max; i++) spores.push({ active: false, x: 0, y: 0, color: 'red', age: 0, phase: 0 });
 
     // Shots: fixed pool
     const shots = [];
@@ -790,11 +802,17 @@
       }
       const r = String(roundNumber);
       if (roundEl.textContent !== r) roundEl.textContent = r;
-      const goalText = `${Math.min(phaseUnits, settings.goal)}/${settings.goal}`;
+      const finite = Number.isFinite(settings.goal);
+      const goalText = finite ? `${Math.min(phaseSpores, settings.goal)}/${settings.goal}` : String(phaseSpores);
       if (goalEl.textContent !== goalText) goalEl.textContent = goalText;
-      goalBar.style.width = Math.min(100, (phaseUnits / settings.goal) * 100) + '%';
+      goalBar.style.width = (finite ? Math.min(100, (phaseSpores / settings.goal) * 100) : 100) + '%';
+      goalBar.parentNode.parentNode.classList.toggle('ag-met', goalMet);
+      const sc = String(totalScore);
+      if (scoreEl.textContent !== sc) scoreEl.textContent = sc;
       const showNext = canAdvanceManually();
       if (nextBtn.hidden === showNext) nextBtn.hidden = !showNext;
+      if (showNext) { const t = `PHASE ${roundNumber + 1} ▸`; if (nextBtn.textContent !== t) nextBtn.textContent = t; }
+      updateNotice();
       const human = humanSnake();
       fireBtn.classList.toggle('ag-empty', !!human && (human.state !== 'alive' || human.body.length < 2));
     }
@@ -820,49 +838,38 @@
     function controlsText() {
       return touchMode
         ? 'Left thumb: steer with the pad (or swipe the arena) · Right thumb: FIRE'
-        : 'Arrow keys / WASD to steer · Space to fire · Z to pause';
+        : 'Arrow keys / WASD to steer · Space to fire · Enter for next phase · Z to pause';
     }
 
-    // ---- starting-phase picker + difficulty slider ----
+    // ---- starting-phase picker (Phases 1–10) ----
     function roundInfo(r) {
-      const rs = roundSettings(r, mode);
+      const rs = roundSettings(r);
       const parts = [];
-      if (r === 1) parts.push(`Growth: collect ${rs.goal}`);
-      else if (!rs.bombs.enabled) parts.push('Competition · no Boredom');
-      else parts.push(`Boredom: up to ${rs.bombs.maxActive} at once`);
+      parts.push(Number.isFinite(rs.goal) ? `Goal: ${rs.goal} spores` : 'Endless — survive!');
+      if (r >= BALANCE.bombsFromPhase) parts.push(`Boredom: up to ${rs.bombs.maxActive} at once`);
+      else parts.push(r >= BALANCE.ringFromPhase ? 'Ring up · no Boredom' : 'No ring · no Boredom');
       parts.push(`Rivals: ${rs.ai.name}`);
-      const pct = Math.round((BALANCE.baseTickMs / rs.tickMs - 1) * 100);
-      parts.push(pct > 0 ? `Speed +${pct}%` : 'Normal speed');
       return parts.join(' · ');
     }
     function roundPickerHTML() {
+      const max = BALANCE.finalPhase;
       return `<div class="ag-roundsel"><div class="ag-rs-label">SELECT STARTING PHASE</div>
         <div class="ag-rs-row"><button class="ag-rs-btn" tabindex="-1" data-step="-1" aria-label="Lower starting phase"${startRound <= 1 ? ' disabled' : ''}>−</button>
         <div class="ag-rs-val">PHASE<b>${startRound}</b></div>
-        <button class="ag-rs-btn" tabindex="-1" data-step="1" aria-label="Higher starting phase">+</button></div>
+        <button class="ag-rs-btn" tabindex="-1" data-step="1" aria-label="Higher starting phase"${startRound >= max ? ' disabled' : ''}>+</button></div>
         <div class="ag-rs-info">${roundInfo(startRound)}</div></div>`;
-    }
-    function modeSliderHTML() {
-      const keys = Object.keys(BALANCE.modes);
-      const i = keys.indexOf(mode);
-      return `<div class="ag-roundsel ag-modesel"><div class="ag-rs-label">DIFFICULTY</div>
-        <div class="ag-slider" style="--i:${i}"><div class="ag-knob"></div>${keys.map((k) => `<button class="ag-mode${k === mode ? ' ag-on' : ''}" tabindex="-1" data-act="mode" data-mode="${k}">${BALANCE.modes[k].label.toUpperCase()}</button>`).join('')}</div></div>`;
-    }
-    function setMode(k) {
-      if (!BALANCE.modes[k] || k === mode) return;
-      mode = k;
-      if (screen) showScreen(screen);
     }
     function pickerVisible() {
       return screen === 'ready' || screen === 'out' || screen === 'over';
     }
     function setStartRound(r) {
-      startRound = Math.max(1, Math.floor(r) || 1);
+      startRound = Math.min(BALANCE.finalPhase, Math.max(1, Math.floor(r) || 1));
       const val = panel.querySelector('.ag-rs-val b');
       if (!val) return;
       val.textContent = String(startRound);
       panel.querySelector('.ag-rs-info').textContent = roundInfo(startRound);
       panel.querySelector('[data-step="-1"]').disabled = startRound <= 1;
+      panel.querySelector('[data-step="1"]').disabled = startRound >= BALANCE.finalPhase;
     }
     // press-and-hold on − / + repeats, speeding up
     let holdTimer = 0;
@@ -875,7 +882,7 @@
       setStartRound(startRound + stepBy);
       let delay = 420;
       const repeat = () => {
-        if (stepBy < 0 && startRound <= 1) { stopHold(); return; }
+        if ((stepBy < 0 && startRound <= 1) || (stepBy > 0 && startRound >= BALANCE.finalPhase)) { stopHold(); return; }
         setStartRound(startRound + stepBy);
         delay = Math.max(60, delay * 0.8);
         holdTimer = setTimeout(repeat, delay);
@@ -892,33 +899,28 @@
       }
       if (name === 'ready') {
         const p = PAL[selectedColor];
+        const goals = BALANCE.phaseGoals;
         return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}"><div class="ag-h" style="color:${p.main}">You are ${p.name}</div>
-          ${modeSliderHTML()}
           ${roundPickerHTML()}
           <div class="ag-btns" style="margin-bottom:16px"><button class="ag-btn" tabindex="-1" data-act="start">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>
           <ul class="ag-rules">
-            <li><span class="ag-dot" style="background:${p.main}"></span><span><b>Phase 1 – Growth:</b> eat ${p.name.toLowerCase()} spores. Other colors shrink you. Collect ${BALANCE.phase1Goal} to finish the phase.</span></li>
-            <li><span class="ag-dot" style="background:#7a7882"></span><span><b>Phase 2 – Competition:</b> the stone ring rises around the center. <b>Phase 3+ – Boredom:</b> get out of storm circles before they detonate.</span></li>
-            <li><span class="ag-dot" style="background:#fdf6d8"></span><span><b>Full moon</b> in the center: +${BALANCE.moon.growth} length.</span></li>
-            <li><span class="ag-dot" style="background:${GOLD.main}"></span><span><b>Golden mushroom</b> (appears anywhere): ${Math.round(BALANCE.golden.immunityMs / 1000)}s of immunity — rivals and Boredom can't hurt you, and you win every bump.</span></li>
-            <li><span class="ag-dot" style="background:#ff7b5c"></span><span><b>Firing costs 1 segment</b> and blasts ${SHOT_DAMAGE} off whoever it hits. <b>Bump a shorter rival</b> to take one of their lives.</span></li>
-            <li><span class="ag-dot" style="background:#b07cff"></span><span>You can <b>turn around</b> at any time. Sides wrap. Top &amp; bottom walls hurt, except the purple gates.</span></li>
+            <li><span class="ag-dot" style="background:${p.main}"></span><span><b>Eat ${p.name.toLowerCase()} spores</b> — each one is a point. Other colors shrink you.</span></li>
+            <li><span class="ag-dot" style="background:#ffd23f"></span><span><b>10 phases.</b> Collect ${goals[0]} spores in Phase 1, ${goals[1]} in Phase 2, … ${goals[goals.length - 1]} in Phase ${goals.length}. Then press <b>${touchMode ? 'the PHASE button' : 'ENTER'}</b> to move on — or keep playing. A new phase refills your lives.</span></li>
+            <li><span class="ag-dot" style="background:#ff6b5c"></span><span><b>Phase 10 is endless:</b> survive as long as you can for the highest score.</span></li>
+            <li><span class="ag-dot" style="background:#7a7882"></span><span>The stone ring rises in Phase 2. <b>Boredom</b> storms start in Phase 3 — get out of the circle before it detonates.</span></li>
+            <li><span class="ag-dot" style="background:#fdf6d8"></span><span><b>Full moon</b> in the center: +${BALANCE.moon.growth} length. <b>Golden mushroom</b>: ${Math.round(BALANCE.golden.immunityMs / 1000)}s of immunity.</span></li>
+            <li><span class="ag-dot" style="background:#b07cff"></span><span><b>Firing</b> costs 1 segment. <b>Bump a shorter rival</b> to take a life. You can <b>turn around</b> any time.</span></li>
           </ul>
           <div class="ag-keys" style="margin-bottom:0">${controlsText()}</div>`;
       }
       if (name === 'pause') {
-        return `<div class="ag-h" style="font-size:34px;letter-spacing:.12em">PAUSED</div><div class="ag-sub">Phase ${roundNumber} · ${BALANCE.modes[mode].label}</div><div class="ag-keys">${controlsText()}</div>
+        return `<div class="ag-h" style="font-size:34px;letter-spacing:.12em">PAUSED</div><div class="ag-sub">Phase ${roundNumber} · Score ${totalScore}</div><div class="ag-keys">${controlsText()}</div>
           <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="resume">RESUME</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="quit">Quit game</button></div>`;
       }
-      if (name === 'phase1') {
-        return `<div class="ag-h" style="font-size:30px;letter-spacing:.06em">PHASE 1 COMPLETE</div>
-          <div class="ag-sub">You collected ${phaseUnits}. Your length carries into the next phase.</div>
-          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="enter2">ENTER PHASE 2</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="continue">Continue playing</button></div>
-          <div class="ag-keys" style="margin:14px 0 0">If you keep growing, use the <b>PHASE 2 ▸</b> button at the top${touchMode ? '' : ' (or press N)'} whenever you're ready.</div>`;
-      }
       if (name === 'out') {
-        return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}" style="filter:grayscale(.8);opacity:.7"><div class="ag-h">Game over</div><div class="ag-sub">You ran out of lives in Phase ${roundNumber}.</div>
-          ${modeSliderHTML()}
+        return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}" style="filter:grayscale(.8);opacity:.7"><div class="ag-h">Game over</div>
+          <div class="ag-win" style="color:#ffd23f;font-size:34px">Score ${totalScore}</div>
+          <div class="ag-sub">You reached Phase ${roundNumber}.</div>
           ${roundPickerHTML()}
           <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="watch">Watch</button></div>`;
       }
@@ -927,8 +929,7 @@
         const title = !w ? 'Draw!' : `${w.pal.name} wins`;
         const color = w ? w.pal.main : '#fff';
         return `${w ? `<img class="ag-hero" alt="" src="${ICONS[w.color]}">` : ''}<div class="ag-win" style="color:${color}">${title}</div>
-          <div class="ag-sub">Game over in Phase ${roundNumber}.</div>
-          ${modeSliderHTML()}
+          <div class="ag-sub">Game over in Phase ${roundNumber} · Your score: <b style="color:#ffd23f">${totalScore}</b></div>
           ${roundPickerHTML()}
           <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>`;
       }
@@ -938,7 +939,7 @@
     function onOverlayClick(e) {
       const btn = e.target.closest('[data-act]');
       if (!btn) return;
-      action(btn.dataset.act, btn.dataset.color, btn.dataset.mode);
+      action(btn.dataset.act, btn.dataset.color);
     }
 
     function action(act, color) {
@@ -948,9 +949,6 @@
       if (act === 'resume') { resume(); return; }
       if (act === 'newgame' || act === 'again') { startRun(startRound); return; }
       if (act === 'watch') { watching = true; showScreen(null); return; }
-      if (act === 'mode') { setMode(arguments[2]); return; }
-      if (act === 'enter2') { resume(); advancePhase(); return; }
-      if (act === 'continue') { resume(); toast(`Keep growing! Press PHASE 2 ▸ when you're ready.`, '#9eefb7'); updateHud(); return; }
       if (act === 'advance') { if (canAdvanceManually()) advancePhase(); return; }
     }
 
@@ -985,40 +983,66 @@
     }
 
     function applyRound() {
-      settings = roundSettings(roundNumber, mode);
+      settings = roundSettings(roundNumber, overtimeSteps);
       tickMs = settings.tickMs;
     }
 
     function canAdvanceManually() {
-      return state === 'playing' && roundNumber === 1 && phase1MenuShown && !!humanSnake() && humanSnake().state !== 'out';
+      const h = humanSnake();
+      return state === 'playing' && goalMet && roundNumber < BALANCE.finalPhase && !!h && h.lives > 0;
     }
 
-    // Move to the next phase inside the same game: length, lives and the arena carry over.
+    // Bouncing banner: "PHASE N COMPLETE! / PRESS ENTER FOR PHASE N+1", or the one-time final-phase message.
+    let noticeKey = '';
+    function updateNotice() {
+      let key = '', title = '', sub = '', cls = '';
+      if (canAdvanceManually()) {
+        key = 'next' + roundNumber + touchMode;
+        title = `PHASE ${roundNumber} COMPLETE!`;
+        sub = touchMode ? `TAP HERE FOR PHASE ${roundNumber + 1}` : `PRESS ENTER FOR PHASE ${roundNumber + 1}`;
+      } else if (finalNoticeMs > 0 && state === 'playing') {
+        key = 'final'; title = 'FINAL PHASE'; sub = 'SURVIVE AS LONG AS YOU CAN'; cls = 'ag-final';
+      }
+      if (key === noticeKey) return;
+      noticeKey = key;
+      if (!key) { noticeEl.classList.remove('ag-show', 'ag-tap', 'ag-final'); return; }
+      noticeEl.querySelector('b').textContent = title;
+      noticeEl.querySelector('span').textContent = sub;
+      noticeEl.classList.toggle('ag-final', cls === 'ag-final');
+      noticeEl.classList.toggle('ag-tap', key.startsWith('next'));
+      noticeEl.classList.add('ag-show');
+    }
+
+    // Move to the next phase inside the same game: length and score carry over, lives refill.
     function advancePhase() {
+      if (roundNumber >= BALANCE.finalPhase) return;
       const prevRing = settings.ring, prevBombs = settings.bombs.enabled;
       roundNumber++;
+      overtimeSteps = 0;
       applyRound();
-      phaseUnits = 0;
+      phaseSpores = 0;
+      goalMet = false;
       phaseTime = 0;
       phaseBannerMs = 2200;
       if (settings.ring && !prevRing) ringPending = true;
       if (settings.bombs.enabled && !prevBombs) bombTimer = BALANCE.bomb.firstDelayMs;
       const h = humanSnake();
-      if (h && BALANCE.lifeBonusEveryPhases > 0 && (roundNumber - 1) % BALANCE.lifeBonusEveryPhases === 0 && h.lives > 0 && h.lives < BALANCE.maxLives) {
-        h.lives++;
-        toast(`Phase ${roundNumber}! Bonus life`, '#ff9d92');
-      } else if (settings.bombs.enabled && !prevBombs) toast(`Phase ${roundNumber} — Boredom is coming!`, '#c9d0e0');
+      if (h && BALANCE.restoreLivesOnAdvance && h.lives > 0) h.lives = START_LIVES;
+      if (roundNumber === BALANCE.finalPhase) finalNoticeMs = 5000;
+      else if (settings.bombs.enabled && !prevBombs) toast(`Phase ${roundNumber} — Boredom is coming!`, '#c9d0e0');
       else if (settings.ring && !prevRing) toast(`Phase ${roundNumber} — Competition! The ring rises.`, '#ffd23f');
-      else toast(`Phase ${roundNumber}`, '#ffd23f');
-      if (BALANCE.reviveRivalsEachPhase) {
-        for (const s of snakes) {
-          if (s.isHuman || s.state !== 'out') continue;
-          s.lives = START_LIVES;
-          s.state = 'respawn';
-          s.respawnMs = RESPAWN_DELAY_MS;
-        }
-      }
+      else toast(`Phase ${roundNumber} — lives restored`, '#ffd23f');
+      if (BALANCE.reviveRivalsEachPhase) reviveRivals(RESPAWN_DELAY_MS);
       updateHud();
+    }
+
+    function reviveRivals(delayMs) {
+      for (const s of snakes) {
+        if (s.isHuman || s.state !== 'out') continue;
+        s.lives = START_LIVES;
+        s.state = 'respawn';
+        s.respawnMs = delayMs;
+      }
     }
 
     // Raise the ring cell by cell as each one becomes free (never on top of a snake, spore or the moon).
@@ -1072,11 +1096,16 @@
       resetMatchVisuals();
       bombTimer = BALANCE.bomb.firstDelayMs;
       goldenTimer = BALANCE.golden.firstDelayMs;
-      phaseUnits = 0;
+      phaseSpores = 0;
+      totalScore = 0;
+      goalMet = false;
+      overtimeSteps = 0;
+      finalNoticeMs = roundNumber === BALANCE.finalPhase ? 5000 : 0;
+      rivalReturnMs = -1;
+      noticeKey = '';
       phaseTime = 0;
       phaseBannerMs = 0;
-      phase1MenuShown = false;
-      for (let i = 0; i < SPORE_START; i++) spawnSpore();
+      for (let i = 0; i < BALANCE.spores.start; i++) spawnSpore();
       tickAcc = 0;
       simTime = 0;
       sporeTimer = 0;
@@ -1090,8 +1119,7 @@
       state = 'countdown';
       showScreen(null);
       updateHud();
-      if (roundNumber === 1) toast(`Phase 1 — Growth: collect ${settings.goal} ${PAL[selectedColor].name.toLowerCase()} spores`, PAL[selectedColor].main);
-      else toast(`Phase ${roundNumber} · ${BALANCE.modes[mode].label}`, '#ffd23f');
+      if (Number.isFinite(settings.goal)) toast(`Phase ${roundNumber}: collect ${settings.goal} ${PAL[selectedColor].name.toLowerCase()} spores`, PAL[selectedColor].main);
       root.focus({ preventScroll: true });
       engaged = true;
     }
@@ -1145,9 +1173,11 @@
     }
 
     const deathStats = {};
+    const humanDeaths = {};
     function loseLife(s, killer, cause) {
       if (s.state !== 'alive') return false;
       deathStats[cause] = (deathStats[cause] || 0) + 1;
+      if (s.isHuman) { const k = 'P' + roundNumber + ':' + cause; humanDeaths[k] = (humanDeaths[k] || 0) + 1; }
       s.lives = Math.max(0, s.lives - 1);
       s.immuneMs = 0;
       s.foldTicks = 0;
@@ -1207,6 +1237,7 @@
         if (countdownMs <= 0) {
           state = 'playing';
           goFlashMs = 700;
+          updateHud();
         }
         return;
       }
@@ -1215,6 +1246,16 @@
       simTime += dt;
       phaseTime += dt;
       if (phaseBannerMs > 0) phaseBannerMs -= dt;
+      if (finalNoticeMs > 0) { finalNoticeMs -= dt; if (finalNoticeMs <= 0) updateNotice(); }
+      // Endless Phase 10: Boredom and rivals keep intensifying
+      if (roundNumber === BALANCE.finalPhase) {
+        const steps = Math.floor(phaseTime / BALANCE.finalRampEveryMs);
+        if (steps > overtimeSteps && settings.eff < BALANCE.finalRampMax) {
+          overtimeSteps = steps;
+          applyRound();
+          toast('Boredom intensifies…', '#c9d0e0');
+        }
+      }
       for (const s of snakes) {
         if (s.invMs > 0) s.invMs -= dt;
         if (s.immuneMs > 0) {
@@ -1235,11 +1276,11 @@
 
       // spores
       sporeTimer += dt;
-      if (sporeTimer >= SPORE_SPAWN_MS) { sporeTimer = 0; spawnSpore(); }
+      if (sporeTimer >= BALANCE.spores.spawnMs) { sporeTimer = 0; spawnSpore(); }
       for (const sp of spores) {
         if (!sp.active) continue;
         sp.age += dt;
-        if (sp.age >= SPORE_LIFE_MS) { sp.active = false; puff(sp.x, sp.y, PAL[sp.color].main, 4); }
+        if (sp.age >= BALANCE.spores.lifeMs) { sp.active = false; puff(sp.x, sp.y, PAL[sp.color].main, 4); }
       }
 
       // full moon respawn (center)
@@ -1313,7 +1354,7 @@
           sp.active = false;
           if (sp.color === s.color) {
             grow(s, 1);
-            if (s.isHuman) addUnits(1);
+            if (s.isHuman) collectScore();
             sparkle(h.x, h.y, s.pal.light, 8);
             floatText(h.x, h.y - 0.6, '+1', s.pal.light);
           } else {
@@ -1330,7 +1371,6 @@
           ring(CX, CY, MOON.light, 0.3, 3.5, 550, 0.3);
           floatText(CX, CY - 0.8, `+${BALANCE.moon.growth}`, MOON.light);
           toast(s.isHuman ? `Full moon! +${BALANCE.moon.growth}` : `${s.pal.name} absorbed the full moon`, s.isHuman ? MOON.light : s.pal.main);
-          if (s.isHuman) addUnits(BALANCE.moon.growth);
         }
         if (golden.active && h.x === golden.x && h.y === golden.y) {
           golden.active = false;
@@ -1393,25 +1433,16 @@
       else if (L.isHuman) toast(`${W.pal.name} was longer (${wLen} vs ${lLen})`, W.pal.main);
     }
 
-    function addUnits(n) {
-      phaseUnits += n;
-      if (phaseUnits >= settings.goal) completePhase();
-    }
-
-    function completePhase() {
-      if (state !== 'playing') return;
-      const h = humanSnake();
-      if (!h || h.lives <= 0) return;
-      if (roundNumber === 1) {
-        if (phase1MenuShown) return;          // already offered; player chose to keep growing
-        phase1MenuShown = true;
-        if (autopilot) { advancePhase(); return; }
-        pausedFrom = 'playing';
-        state = 'paused';                      // full pause while the menu is open
-        showScreen('phase1');
-        return;
+    // A qualifying (own-color) spore: counts toward this phase's goal and the total score.
+    function collectScore() {
+      phaseSpores++;
+      totalScore++;
+      if (!goalMet && phaseSpores >= settings.goal) {
+        goalMet = true;
+        if (autopilot) { advancePhase(); return; }   // test bot moves straight on
+        const h = humanSnake();
+        if (h && h.body.length) sparkle(h.body[0].x, h.body[0].y, '#ffd23f', 20);
       }
-      advancePhase();
     }
 
     function checkEnd(dt) {
@@ -1422,13 +1453,12 @@
       }
       let alive = 0, last = null;
       for (const s of snakes) if (s.lives > 0) { alive++; last = s; }
-      // The player is the last one standing: that completes the phase (rivals return for the next one).
+      // The player knocked out every rival: they come back after a short break (phases only end by choice).
       if (alive === 1 && last.isHuman && state === 'playing') {
-        if (roundNumber === 1 && phase1MenuShown) {
-          for (const s of snakes) if (!s.isHuman && s.state === 'out') { s.lives = START_LIVES; s.state = 'respawn'; s.respawnMs = RESPAWN_DELAY_MS; }
-        } else completePhase();
+        if (rivalReturnMs < 0) { rivalReturnMs = BALANCE.rivalReturnMs; toast('All rivals out! They return shortly…', last.pal.main); reviveRivals(BALANCE.rivalReturnMs); }
         return;
       }
+      rivalReturnMs = -1;
       if (alive <= 1) {
         winner = last;
         endTimer = 1100;
@@ -1915,7 +1945,7 @@
         if (!sp.active || sp.color !== ai.color) continue;
         const i = sp.y * COLS + sp.x;
         if (!reach(i)) continue;
-        const remaining = SPORE_LIFE_MS - sp.age;
+        const remaining = BALANCE.spores.lifeMs - sp.age;
         if (remaining < bfsDist[i] * tickMs) continue; // will expire before we get there
         const u = 100 - bfsDist[i] * 3;
         if (u > goalU) { goalU = u; goal = i; }
@@ -2519,7 +2549,7 @@
       // spores
       for (const sp of spores) {
         if (!sp.active) continue;
-        const remaining = SPORE_LIFE_MS - sp.age;
+        const remaining = BALANCE.spores.lifeMs - sp.age;
         if (remaining < 3000 && Math.floor(now / 140) % 2 === 0) continue;
         const sc = 1 + 0.12 * Math.sin(now / 200 + sp.phase);
         const grow = Math.min(1, sp.age / 250);
@@ -2718,14 +2748,19 @@
         else if (!e.repeat) confirmKey();
         return;
       }
-      if (code === 'Enter' || code === 'NumpadEnter') { e.preventDefault(); if (!e.repeat) confirmKey(); return; }
+      if (code === 'Enter' || code === 'NumpadEnter') {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (state === 'playing') { if (canAdvanceManually()) action('advance'); return; }
+        confirmKey();
+        return;
+      }
       if (code === 'KeyZ' || code === 'KeyP' || code === 'Escape') {
         if (state === 'paused') { e.preventDefault(); resume(); }
         else if (inGame) { e.preventDefault(); pause(); }
         return;
       }
       if (state === 'select' && k >= '1' && k <= '4') { chooseColor(COLORS[+k - 1]); return; }
-      if (code === 'KeyN' && canAdvanceManually()) { action('advance'); return; }
       if (screen === 'out' && code === 'KeyW') { action('watch'); }
     }
 
@@ -2733,7 +2768,6 @@
       if (state === 'ready') action('start');
       else if (state === 'paused') resume();
       else if (state === 'over') action('newgame');
-      else if (screen === 'phase1') action('enter2');
       else if (screen === 'out') action('newgame');
     }
 
@@ -2818,6 +2852,7 @@
     pauseBtn.addEventListener('click', () => (state === 'paused' ? resume() : pause()));
     pauseBtn.addEventListener('mousedown', (e) => e.preventDefault());
     nextBtn.addEventListener('click', () => action('advance'));
+    noticeEl.addEventListener('pointerdown', (e) => { if (canAdvanceManually()) { e.preventDefault(); e.stopPropagation(); action('advance'); } });
     nextBtn.addEventListener('mousedown', (e) => e.preventDefault());
     dpad.addEventListener('pointerdown', dpadDown);
     dpad.addEventListener('pointermove', dpadMove);
@@ -2883,10 +2918,11 @@
         get powerAvailable() { return powerAvailable; }, get winner() { return winner; },
         chooseColor, startMatch, action, fire, queueTurn, pause, resume, stepIdx, spawnSpore,
         setAutopilot(v) { autopilot = !!v; },
-        deathStats,
+        deathStats, humanDeaths,
         setNoAI(v) { for (const s of snakes) s.noAI = !!v; },
         setRound(v) { roundNumber = v; applyRound(); },
-        get mode() { return mode; }, setMode, golden, spawnGolden, get phaseUnits() { return phaseUnits; }, addUnits, advancePhase,
+        golden, spawnGolden, get phaseSpores() { return phaseSpores; }, get totalScore() { return totalScore; }, get goalMet() { return goalMet; },
+        canAdvance: () => canAdvanceManually(), collectScore, advancePhase, get overtimeSteps() { return overtimeSteps; }, setPhaseTime(v) { phaseTime = v; },
         setRingImmediate, RING_MASK, get ringPending() { return ringPending; }, get goldenTimer() { return goldenTimer; }, set goldenTimer(v) { goldenTimer = v; },
         get startRound() { return startRound; }, setStartRound,
         skipCountdown() { if (state === 'countdown') { countdownMs = 0; step(STEP_MS); } },
