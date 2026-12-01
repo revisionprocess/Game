@@ -491,6 +491,102 @@ console.log('\nRounds & Boredom');
   check('no runtime errors (rounds & Boredom)', errors.length === 0, errors);
   await ctx.close();
 }
+
+// ---------------------------------------------------------------------------
+console.log('\nStarting-round selection');
+{
+  const { page, ctx, errors } = await newPage();
+  const val = () => page.evaluate(() => document.querySelector('.ag-overlay.ag-show .ag-rs-val b')?.textContent);
+  await page.click('.ag-pick[data-color="yellow"]');
+  const s1 = await page.evaluate(() => ({ screen: G.debug.screen, start: G.debug.startRound }));
+  check('choosing a color opens the round selector', s1.screen === 'ready' && (await val()) === '1' && s1.start === 1, s1);
+  await page.click('[data-step="-1"]', { force: true });
+  check('cannot go below Round 1 (minus disabled)', (await val()) === '1' && await page.evaluate(() => document.querySelector('[data-step="-1"]').disabled));
+  await page.click('[data-step="1"]'); await page.click('[data-step="1"]'); await page.click('[data-step="1"]');
+  check('+ raises the starting round', (await val()) === '4');
+  await page.keyboard.press('ArrowRight');
+  check('arrow keys adjust the round', (await val()) === '5');
+  await page.keyboard.press('ArrowLeft');
+  const info = await page.evaluate(() => document.querySelector('.ag-rs-info').textContent);
+  check('selector shows the round conditions', /Boredom/.test(info) && /Hard/.test(info), info);
+  // hold to repeat
+  const plus = await page.locator('[data-step="1"]').boundingBox();
+  await page.mouse.move(plus.x + plus.width / 2, plus.y + plus.height / 2);
+  await page.mouse.down(); await page.waitForTimeout(1300); await page.mouse.up();
+  const held = +(await val());
+  check('holding + repeats (no fixed maximum)', held > 8, held);
+  await page.evaluate(() => G.debug.setStartRound(4));
+  await page.click('[data-act="start"]');
+  const st = await page.evaluate(() => { const d = G.debug; const want = d.roundSettings(4); return { round: d.round, state: d.state, ai: d.settings.aiLevel, tick: d.tickMs, bombs: JSON.stringify(d.settings.bombs), want: { ai: want.aiLevel, tick: want.tickMs, bombs: JSON.stringify(want.bombs) }, color: d.snakes.find((x) => x.isHuman).color }; });
+  check('PLAY starts on the chosen round', st.round === 4 && st.state === 'countdown', st);
+  check('chosen round uses exactly the natural-progression settings', st.ai === st.want.ai && st.tick === st.want.tick && st.bombs === st.want.bombs, st);
+  check('HUD shows the chosen round', (await page.textContent('.ag-round b')) === '4');
+
+  // natural progression from a chosen start
+  const nxt = await page.evaluate(() => {
+    const d = G.debug; d.skipCountdown();
+    const [r, b, y, g] = d.snakes; d.setNoAI(true);
+    [r, b, g].forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; });
+    y.invMs = 1e9; d.clearBombs(); d.bombTimer = 1e9;
+    d.advance(1500);
+    const over = d.screen; d.action('next'); d.setNoAI(false);
+    return { over, round: d.round, ai: d.settings.aiLevel, want: d.roundSettings(5).aiLevel, tick: d.tickMs, wantTick: d.roundSettings(5).tickMs };
+  });
+  check('winning advances naturally to the next round', nxt.over === 'over' && nxt.round === 5 && nxt.ai === nxt.want && nxt.tick === nxt.wantTick, nxt);
+
+  // death -> game over -> picker defaults to 1, color kept, clean start
+  const death = await page.evaluate(() => {
+    const d = G.debug; d.skipCountdown();
+    d.spawnBomb(20, 13, 4, 3000);
+    const y = d.snakes[2]; y.lives = 1; y.invMs = 0; y.shotCd = 0;
+    while (y.body.length < 4) y.body.push({ ...y.body[y.body.length - 1] });
+    d.fire(y);
+    d.setBody(y, [[10, 0], [9, 0], [8, 0]], 0); d.tick();
+    d.advance(50);
+    return { screen: d.screen, start: d.startRound, shown: document.querySelector('.ag-overlay.ag-show .ag-rs-val b')?.textContent, firstBtn: document.querySelector('.ag-overlay.ag-show .ag-btn')?.textContent };
+  });
+  check('dying shows Game Over with the round selector', death.screen === 'out' && death.shown === '1', death);
+  check('Game Over selector defaults to Round 1 (not the round you died on)', death.start === 1, death);
+  check('PLAY is the primary Game Over action', death.firstBtn === 'PLAY', death);
+  await page.click('.ag-overlay.ag-show [data-step="1"]');
+  await page.click('.ag-overlay.ag-show [data-act="newgame"]');
+  const fresh = await page.evaluate(() => { const d = G.debug; return { round: d.round, state: d.state, color: d.snakes.find((x) => x.isHuman).color, lives: d.snakes.map((x) => x.lives), lens: d.snakes.map((x) => x.body.length), bombs: d.bombs.filter((b) => b.active).length, shots: d.shots.filter((x) => x.active).length, power: d.powerAvailable, ai: d.settings.aiLevel, tick: d.tickMs, wantAi: d.roundSettings(2).aiLevel, wantTick: d.roundSettings(2).tickMs, bombTimer: d.bombTimer, inv: d.snakes.map((x) => x.invMs) }; });
+  check('restart keeps the character color', fresh.color === 'yellow', fresh);
+  check('restart on the chosen round (2) with its settings', fresh.round === 2 && fresh.state === 'countdown' && fresh.ai === fresh.wantAi && fresh.tick === fresh.wantTick, fresh);
+  check('nothing carries over (lives, bodies, bombs, shots, power-up, timers)', fresh.lives.every((l) => l === 4) && fresh.lens.every((l) => l === 3) && fresh.bombs === 0 && fresh.shots === 0 && fresh.power && fresh.bombTimer >= 5000 && fresh.inv.every((v) => v === 0), fresh);
+
+  // pause state never carries over
+  const pz = await page.evaluate(() => { const d = G.debug; d.skipCountdown(); d.pause(); d.action('quit'); d.chooseColor('yellow'); d.action('start'); return { state: d.state, round: d.round }; });
+  check('pause state does not carry into a new run', pz.state === 'countdown' && pz.round === 1, pz);
+
+  // loss via watching -> final screen also has the picker at 1
+  const watch = await page.evaluate(() => {
+    const d = G.debug; d.setStartRound(3); d.action('start'); d.skipCountdown();
+    const y = d.snakes[2]; y.lives = 1; y.invMs = 0; d.setBody(y, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50);
+    d.action('watch');
+    const [r, b, , g] = d.snakes; [b, g].forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; }); r.invMs = 1e9;
+    d.advance(1500);
+    return { screen: d.screen, start: d.startRound, shown: document.querySelector('.ag-overlay.ag-show .ag-rs-val b')?.textContent };
+  });
+  check('final Game Over after watching also defaults to Round 1', watch.screen === 'over' && watch.start === 1 && watch.shown === '1', watch);
+  await page.screenshot({ path: join(shots, 'gameover-picker.png') });
+  await page.evaluate(() => { G.debug.action('select'); G.debug.chooseColor('blue'); G.debug.setStartRound(6); });
+  await page.screenshot({ path: join(shots, 'round-select.png') });
+  check('no runtime errors (round selection)', errors.length === 0, errors);
+  await ctx.close();
+}
+{
+  const { page, ctx, errors } = await newPage({ ...devices['iPhone 13'] });
+  await page.tap('.ag-pick[data-color="red"]');
+  await page.tap('[data-step="1"]'); await page.tap('[data-step="1"]');
+  const v = await page.evaluate(() => G.debug.startRound);
+  await page.screenshot({ path: join(shots, 'iphone-round-select.png') });
+  await page.tap('[data-act="start"]');
+  const r = await page.evaluate(() => G.debug.round);
+  check('iPhone: tap − / + and PLAY works', v === 3 && r === 3, { v, r });
+  check('iPhone: no runtime errors', errors.length === 0, errors);
+  await ctx.close();
+}
 // ---------------------------------------------------------------------------
 console.log('\nAI soak test (all four AI-driven, many matches, accelerated)');
 {

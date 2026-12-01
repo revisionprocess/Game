@@ -1,0 +1,2520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0e13">
+<title>Arcade</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0e13; overflow: hidden; overscroll-behavior: none; }
+  #game { width: 100vw; height: 100vh; height: 100dvh; }
+</style>
+</head>
+<body>
+<div id="game" data-arena-game data-standalone></div>
+<script>
+/*
+ * Four-player mushroom-snake arena — vanilla JS, no dependencies.
+ *
+ * Usage:
+ *   <div data-arena-game></div>            (auto-mounts when this script loads)
+ *   or ArenaGame.mount(element, options)  (returns an instance with destroy())
+ *
+ * Only one global is created: window.ArenaGame.
+ * All CSS is injected once and scoped under .ag-root so it can't affect a host site.
+ */
+(function (global) {
+  'use strict';
+
+  // ====================================================================
+  // CONFIG
+  // ====================================================================
+  const COLS = 41;
+  const ROWS = 27;
+  const N = COLS * ROWS;
+  const CX = 20; // center cell
+  const CY = 13;
+
+  const STEP_MS = 1000 / 60;      // fixed simulation step
+  // Snake step time is set per round by roundSettings() (see ROUND_TUNING).
+  const START_LEN = 3;
+  const START_LIVES = 4;
+  const RESPAWN_DELAY_MS = 1600;
+  const INVINCIBLE_MS = 2400;
+
+  const SHOT_SPEED = 26;          // cells per second (~3.4x snake speed)
+  const SHOT_RANGE = 14;          // cells before fizzling
+  const SHOT_DAMAGE = 2;          // segments removed on hit
+  const SHOT_COOLDOWN_MS = 420;
+
+  const SPORE_MAX = 20;
+  const SPORE_START = 12;
+  const SPORE_SPAWN_MS = 650;
+  const SPORE_LIFE_MS = 30000;
+
+  const POWER_GROWTH = 3;
+  const POWER_RESPAWN_MS = 20000;
+
+  const RING_MIN = 4.55;          // central ring obstacle radius band (cells)
+  const RING_MAX = 6.1;
+  const GATE_HALF = 2;            // top/bottom wrap gate = columns CX-2..CX+2
+
+  const COLORS = ['red', 'blue', 'yellow', 'green'];
+  const DX = [0, 1, 0, -1];       // 0 up, 1 right, 2 down, 3 left
+  const DY = [-1, 0, 1, 0];
+  const OPP = [2, 3, 0, 1];
+
+  const SPAWNS = {
+    red: { x: 5, y: 3, dir: 1 },
+    blue: { x: 35, y: 3, dir: 3 },
+    yellow: { x: 5, y: 23, dir: 1 },
+    green: { x: 35, y: 23, dir: 3 }
+  };
+
+  const PAL = {
+    red: { name: 'Red', main: '#ff4b4b', light: '#ff9d92', dark: '#a8162b', face: '#ffc2b8', spot: '#fff0ec' },
+    blue: { name: 'Blue', main: '#3d8dff', light: '#9cc8ff', dark: '#163e9c', face: '#bcd9ff', spot: '#eef5ff' },
+    yellow: { name: 'Yellow', main: '#ffd23f', light: '#ffe995', dark: '#a87d00', face: '#fff0b3', spot: '#fffbea' },
+    green: { name: 'Green', main: '#37d06e', light: '#9eefb7', dark: '#127a3a', face: '#c3f5d2', spot: '#effff3' }
+  };
+  const GOLD = { name: 'Gold', main: '#ffc83a', light: '#fff0a8', dark: '#9a6400', face: '#fff3c9', spot: '#ffffff' };
+  const OUTLINE = '#1b1016';
+
+  // AI difficulty ladder (index grows with the human's win streak).
+  const DIFFICULTY = [
+    { name: 'Easy', shootChance: 0.16, shootRange: 7, shootMinLen: 5, dodge: 0.45, mistake: 0.12, noise: 30, huntAdv: 7, huntMin: 10, humanShotFactor: 0.4, humanHuntPenalty: 60 },
+    { name: 'Normal', shootChance: 0.28, shootRange: 9, shootMinLen: 5, dodge: 0.65, mistake: 0.07, noise: 20, huntAdv: 6, huntMin: 9, humanShotFactor: 0.75, humanHuntPenalty: 30 },
+    { name: 'Hard', shootChance: 0.42, shootRange: 11, shootMinLen: 4, dodge: 0.8, mistake: 0.04, noise: 12, huntAdv: 5, huntMin: 8, humanShotFactor: 1, humanHuntPenalty: 10 },
+    { name: 'Expert', shootChance: 0.58, shootRange: 12, shootMinLen: 4, dodge: 0.9, mistake: 0.02, noise: 8, huntAdv: 4, huntMin: 7, humanShotFactor: 1, humanHuntPenalty: 0 },
+    { name: 'Master', shootChance: 0.72, shootRange: 13, shootMinLen: 3, dodge: 0.97, mistake: 0, noise: 5, huntAdv: 3, huntMin: 6, humanShotFactor: 1, humanHuntPenalty: 0 },
+    { name: 'Legend', shootChance: 0.82, shootRange: 14, shootMinLen: 3, dodge: 0.99, mistake: 0, noise: 4, huntAdv: 2, huntMin: 5, humanShotFactor: 1, humanHuntPenalty: 0 }
+  ];
+
+  // ====================================================================
+  // ROUND PROGRESSION — all difficulty tuning lives here.
+  // A run starts at Round 1; winning a round advances to the next one;
+  // losing ends the run and the next game starts again at Round 1.
+  // ====================================================================
+  const ROUND_TUNING = {
+    // AI: rounds before aiStartRound use DIFFICULTY[0]; each later round steps up one level (capped at the table end).
+    aiStartRound: 3,
+    // Game speed: snake step time in ms (lower = faster).
+    baseTickMs: 130,
+    speedStartRound: 4,         // first round that is faster
+    tickStepMs: 8,              // faster by this much per round from speedStartRound on
+    minTickMs: 88,              // speed cap
+    // Boredom Bombs
+    bomb: {
+      startRound: 2,            // first round with bombs
+      firstDelayMs: 6000,       // quiet time at the start of a round
+      baseIntervalMs: 14000,    // time between bombs in the first bomb round
+      intervalStepMs: 1600,     // ...shorter by this each later round
+      minIntervalMs: 5500,
+      baseRadius: 3.2,          // cells
+      radiusStep: 0.8,          // cells per round
+      maxAreaFraction: 0.2,     // a single bomb never covers more than 20% of the arena
+      radiusJitter: 0.25,       // each bomb is 75–100% of the round's radius
+      baseCountdownMs: 4500,
+      countdownStepMs: 150,
+      minCountdownMs: 3000,
+      escapeMarginMs: 1300,     // countdown is always >= time to walk out from the center + this
+      maxActiveByRound: [0, 0, 1, 1, 2, 2, 3],   // index = round; last value repeats
+      detonationMs: 450         // length of the blast flash
+    }
+  };
+  const BOMB_MAX_RADIUS = Math.sqrt(ROUND_TUNING.bomb.maxAreaFraction * COLS * ROWS / Math.PI);
+
+  function roundSettings(round) {
+    const T = ROUND_TUNING, B = T.bomb;
+    const r = Math.max(1, round | 0);
+    const aiLevel = Math.min(DIFFICULTY.length - 1, Math.max(0, r - T.aiStartRound + 1));
+    const tickMs = Math.max(T.minTickMs, T.baseTickMs - Math.max(0, r - T.speedStartRound + 1) * T.tickStepMs);
+    const k = r - B.startRound; // bomb rounds elapsed (0 = first bomb round)
+    const bombs = {
+      enabled: r >= B.startRound,
+      intervalMs: Math.max(B.minIntervalMs, B.baseIntervalMs - Math.max(0, k) * B.intervalStepMs),
+      radius: Math.min(BOMB_MAX_RADIUS, B.baseRadius + Math.max(0, k) * B.radiusStep),
+      maxActive: B.maxActiveByRound[Math.min(r, B.maxActiveByRound.length - 1)],
+      countdownMs: 0
+    };
+    bombs.countdownMs = Math.max(B.minCountdownMs, B.baseCountdownMs - Math.max(0, k) * B.countdownStepMs,
+      Math.ceil(bombs.radius + 1) * tickMs + B.escapeMarginMs);
+    return { round: r, aiLevel, tickMs, bombs };
+  }
+
+  // ====================================================================
+  // STATIC GRID HELPERS (shared by all instances)
+  // ====================================================================
+  const OBSTACLE = new Uint8Array(N);
+  (function buildRing() {
+    for (let y = 0; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        const dx = x - CX, dy = y - CY;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        const inGap = Math.abs(dx) <= 1 || Math.abs(dy) <= 1;
+        if (d >= RING_MIN && d <= RING_MAX && !inGap) OBSTACLE[y * COLS + x] = 1;
+      }
+    }
+  })();
+  const CENTER_IDX = CY * COLS + CX;
+  // Cells in the middle of each ring opening; used to steer bounces toward a gap.
+  const GAP_POINTS = [[CX, CY - 5], [CX + 5, CY], [CX, CY + 5], [CX - 5, CY]];
+
+  function isGateColumn(x) { return Math.abs(x - CX) <= GATE_HALF; }
+
+  // Step from (x,y) in direction d. Returns the new cell index, or -1 for a deadly wall.
+  // Left/right always wrap; top/bottom wrap only through the center gate columns.
+  function stepIdx(x, y, d) {
+    let nx = x + DX[d], ny = y + DY[d];
+    if (nx < 0) nx = COLS - 1; else if (nx >= COLS) nx = 0;
+    if (ny < 0 || ny >= ROWS) {
+      if (!isGateColumn(nx)) return -1;
+      ny = ny < 0 ? ROWS - 1 : 0;
+    }
+    return ny * COLS + nx;
+  }
+  const ix = (i) => i % COLS;
+  const iy = (i) => (i / COLS) | 0;
+
+  function wrapDist(ax, ay, bx, by) {
+    const dx = Math.abs(ax - bx);
+    return Math.min(dx, COLS - dx) + Math.abs(ay - by);
+  }
+
+  // ====================================================================
+  // SCOPED CSS (injected once)
+  // ====================================================================
+  const CSS = `
+.ag-root{--ag-hud:56px;--ag-side:0px;--ag-ctrl:0px;position:relative;display:flex;flex-direction:column;width:100%;height:100%;min-height:300px;background:#0b0e13;color:#f4f1ea;font-family:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;outline:none;box-sizing:border-box;line-height:1.25;text-align:left}
+.ag-root *,.ag-root *::before,.ag-root *::after{box-sizing:border-box;margin:0;padding:0}
+.ag-root.ag-safe{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.ag-hud{flex:0 0 var(--ag-hud);height:var(--ag-hud);display:flex;align-items:center;gap:8px;padding:0 8px;background:#121821;border-bottom:1px solid rgba(255,255,255,.08)}
+.ag-players{display:flex;gap:6px;flex:1 1 auto;min-width:0;height:100%;align-items:center}
+.ag-chip{position:relative;display:flex;align-items:center;gap:6px;flex:1 1 0;min-width:0;max-width:210px;height:calc(var(--ag-hud) - 12px);padding:0 8px 0 4px;border-radius:12px;background:rgba(255,255,255,.04);border:2px solid transparent;transition:opacity .3s}
+.ag-chip.ag-you{border-color:var(--c);background:rgba(255,255,255,.09)}
+.ag-chip.ag-dead{opacity:.32;filter:grayscale(.7)}
+.ag-chip img{height:calc(var(--ag-hud) - 18px);width:auto;flex:0 0 auto}
+.ag-chip-info{display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0}
+.ag-hearts{display:flex;gap:2px;font-size:calc(var(--ag-hud)*.24);line-height:1;color:var(--c);white-space:nowrap}
+.ag-hearts i{font-style:normal}
+.ag-hearts i.ag-empty{color:rgba(255,255,255,.18)}
+.ag-len{font-size:calc(var(--ag-hud)*.2);font-weight:700;opacity:.8;white-space:nowrap}
+.ag-tag{position:absolute;top:-1px;right:4px;font-size:calc(var(--ag-hud)*.16);font-weight:900;letter-spacing:.08em;color:var(--c)}
+.ag-round{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:calc(var(--ag-hud)*1.35);height:calc(var(--ag-hud) - 10px);padding:0 8px;border-radius:12px;background:#000;border:2px solid rgba(255,255,255,.22);line-height:1}
+.ag-round small{font-size:max(10px,calc(var(--ag-hud)*.17));font-weight:800;letter-spacing:.14em;color:#fff}
+.ag-round b{font-size:calc(var(--ag-hud)*.46);font-weight:900;color:#ffd23f}
+.ag-iconbtn{flex:0 0 auto;width:calc(var(--ag-hud) - 16px);height:calc(var(--ag-hud) - 16px);border-radius:10px;border:2px solid rgba(255,255,255,.2);background:rgba(255,255,255,.05);color:#fff;font:900 calc(var(--ag-hud)*.28) system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.ag-iconbtn:hover{background:rgba(255,255,255,.12)}
+.ag-stage{position:relative;flex:1 1 auto;min-height:0;display:flex;align-items:center;justify-content:center;padding:6px calc(var(--ag-side) + 6px)}
+.ag-canvas{display:block;border-radius:8px;box-shadow:0 0 0 2px rgba(255,255,255,.08),0 10px 40px rgba(0,0,0,.5)}
+.ag-toast{position:absolute;left:50%;top:14px;transform:translate(-50%,-6px);max-width:86%;padding:6px 14px;border-radius:999px;background:rgba(0,0,0,.72);font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transition:opacity .25s,transform .25s;pointer-events:none}
+.ag-toast.ag-show{opacity:1;transform:translate(-50%,0)}
+.ag-overlay{position:absolute;left:0;right:0;bottom:0;top:var(--ag-hud);display:flex;align-items:center;justify-content:center;padding:12px;background:rgba(6,8,12,.74);opacity:0;visibility:hidden;transition:opacity .25s,visibility 0s linear .25s;z-index:5}
+.ag-overlay.ag-show{opacity:1;visibility:visible;transition:opacity .25s}
+.ag-panel{width:min(560px,100%);max-height:100%;overflow:auto;padding:22px 22px 20px;border-radius:20px;background:#151c26;border:1px solid rgba(255,255,255,.1);box-shadow:0 20px 60px rgba(0,0,0,.6);text-align:center;transform:scale(.96);transition:transform .25s}
+.ag-overlay.ag-show .ag-panel{transform:scale(1)}
+.ag-h{font-size:26px;font-weight:900;letter-spacing:.02em;margin-bottom:6px}
+.ag-sub{font-size:14px;opacity:.75;margin-bottom:16px}
+.ag-picks{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:6px}
+.ag-pick{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 4px 10px;border-radius:16px;border:3px solid transparent;background:rgba(255,255,255,.05);color:#fff;font:800 15px system-ui,sans-serif;cursor:pointer;transition:transform .12s,background .12s,border-color .12s}
+.ag-pick:hover,.ag-pick:focus-visible{transform:translateY(-3px);border-color:var(--c);background:rgba(255,255,255,.1)}
+.ag-pick img{width:72%;max-width:84px;height:auto}
+.ag-pick kbd{font:700 11px system-ui,sans-serif;opacity:.5}
+.ag-hero{width:110px;height:auto;margin:0 auto 6px;display:block}
+.ag-rules{list-style:none;text-align:left;font-size:14px;line-height:1.45;margin:4px auto 16px;max-width:440px;display:grid;gap:6px}
+.ag-rules li{display:flex;gap:10px;align-items:flex-start}
+.ag-rules b{color:#fff}
+.ag-dot{flex:0 0 12px;height:12px;border-radius:50%;margin-top:4px}
+.ag-keys{font-size:13px;opacity:.7;margin-bottom:16px}
+.ag-btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.ag-btn{min-width:150px;min-height:52px;padding:0 26px;border:none;border-radius:999px;background:#ffd23f;color:#1a1305;font:900 18px system-ui,sans-serif;letter-spacing:.03em;cursor:pointer;box-shadow:0 4px 0 #b08a12;transition:transform .08s,box-shadow .08s}
+.ag-btn:active{transform:translateY(3px);box-shadow:0 1px 0 #b08a12}
+.ag-btn.ag-ghost{background:rgba(255,255,255,.08);color:#fff;box-shadow:0 4px 0 rgba(0,0,0,.4)}
+.ag-roundsel{margin:6px auto 16px;padding:12px 10px 10px;max-width:360px;border-radius:16px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+.ag-rs-label{font-size:12px;font-weight:900;letter-spacing:.16em;opacity:.8;margin-bottom:8px}
+.ag-rs-row{display:flex;align-items:center;justify-content:center;gap:14px}
+.ag-rs-btn{width:52px;height:52px;border-radius:50%;border:2px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font:900 28px system-ui,sans-serif;line-height:1;cursor:pointer;touch-action:none;display:flex;align-items:center;justify-content:center}
+.ag-rs-btn:hover{background:rgba(255,255,255,.16)}
+.ag-rs-btn:active{transform:scale(.94)}
+.ag-rs-btn:disabled{opacity:.3;cursor:default;transform:none}
+.ag-rs-val{min-width:150px;font-size:22px;font-weight:900;letter-spacing:.08em}
+.ag-rs-val b{color:#ffd23f;font-size:34px;margin-left:6px}
+.ag-rs-info{font-size:12px;opacity:.7;margin-top:6px;min-height:15px}
+.ag-win{font-size:40px;font-weight:900;margin:4px 0 2px}
+.ag-narrow .ag-hud{gap:4px;padding:0 4px}
+.ag-narrow .ag-players{gap:3px}
+.ag-narrow .ag-chip{padding:0 4px;gap:0;border-color:rgba(255,255,255,.06);border-left:4px solid var(--c);justify-content:center}
+.ag-narrow .ag-chip.ag-you{border-color:var(--c)}
+.ag-narrow .ag-chip img{display:none}
+.ag-narrow .ag-chip-info{align-items:center}
+.ag-narrow .ag-hearts{font-size:11px;gap:1px}
+.ag-narrow .ag-len{font-size:11px}
+.ag-narrow .ag-tag{display:none}
+.ag-touch{display:none}
+.ag-touchmode .ag-touch{display:flex;justify-content:space-between;align-items:center;pointer-events:none}
+.ag-touchmode .ag-touch>*{pointer-events:auto}
+.ag-touchmode.ag-portrait .ag-touch{position:relative;flex:0 0 var(--ag-ctrl);height:var(--ag-ctrl);padding:0 max(18px,6%) 8px}
+.ag-touchmode.ag-landscape .ag-touch{position:absolute;left:0;right:0;bottom:0;top:var(--ag-hud);align-items:flex-end;padding:0 10px 14px}
+.ag-dpad{position:relative;width:var(--ag-pad,160px);height:var(--ag-pad,160px);border-radius:50%;background:rgba(255,255,255,.06);border:2px solid rgba(255,255,255,.12);touch-action:none}
+.ag-dpad span{position:absolute;width:34%;height:34%;border-radius:22%;background:rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.75);font-size:calc(var(--ag-pad,160px)*.14);transition:background .06s}
+.ag-dpad span.ag-on{background:rgba(255,255,255,.42);color:#000}
+.ag-dpad .ag-u{left:33%;top:3%}.ag-dpad .ag-d{left:33%;bottom:3%}.ag-dpad .ag-l{left:3%;top:33%}.ag-dpad .ag-r{right:3%;top:33%}
+.ag-fire{width:calc(var(--ag-pad,160px)*.68);height:calc(var(--ag-pad,160px)*.68);border-radius:50%;border:3px solid rgba(255,255,255,.35);background:radial-gradient(circle at 40% 35%,#ff8d6b,#e0352b);color:#fff;font:900 calc(var(--ag-pad,160px)*.11) system-ui,sans-serif;letter-spacing:.06em;touch-action:none;box-shadow:0 5px 0 #8c1a14}
+.ag-fire.ag-on{transform:translateY(4px);box-shadow:0 1px 0 #8c1a14}
+.ag-fire.ag-empty{filter:grayscale(1) brightness(.6)}
+`;
+
+  function injectCSS() {
+    if (document.getElementById('ag-style')) return;
+    const style = document.createElement('style');
+    style.id = 'ag-style';
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  }
+
+  // ====================================================================
+  // ART (canvas-drawn, pre-rendered to sprites)
+  // ====================================================================
+  function makeCanvas(w, h) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.ceil(w));
+    c.height = Math.max(1, Math.ceil(h));
+    return c;
+  }
+
+  // Draw a mushroom creature centered at (0,0) with total size s.
+  // look: -1..1 offsets for the eyes. horns: small mischievous nubs.
+  function drawMushroom(g, s, pal, lookX, lookY, horns) {
+    const lw = Math.max(1.2, s * 0.045);
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
+    g.strokeStyle = OUTLINE;
+    g.lineWidth = lw;
+
+    // stem / face
+    const fw = s * 0.56, fh = s * 0.44, fx = -fw / 2, fy = s * 0.0;
+    roundRectPath(g, fx, fy, fw, fh, s * 0.16);
+    g.fillStyle = pal.face;
+    g.fill();
+    g.stroke();
+
+    // horns
+    if (horns) {
+      g.fillStyle = pal.main;
+      for (const side of [-1, 1]) {
+        g.beginPath();
+        g.moveTo(side * s * 0.25, -s * 0.33);
+        g.quadraticCurveTo(side * s * 0.42, -s * 0.5, side * s * 0.36, -s * 0.6);
+        g.quadraticCurveTo(side * s * 0.46, -s * 0.42, side * s * 0.4, -s * 0.24);
+        g.closePath();
+        g.fill();
+        g.stroke();
+      }
+    }
+
+    // cap
+    const capY = -s * 0.04;
+    g.beginPath();
+    g.moveTo(-s * 0.5, capY);
+    g.bezierCurveTo(-s * 0.52, -s * 0.52, s * 0.52, -s * 0.52, s * 0.5, capY);
+    g.quadraticCurveTo(0, capY + s * 0.13, -s * 0.5, capY);
+    g.closePath();
+    const grad = g.createLinearGradient(0, -s * 0.45, 0, capY + s * 0.06);
+    grad.addColorStop(0, pal.light);
+    grad.addColorStop(0.35, pal.main);
+    grad.addColorStop(1, pal.dark);
+    g.fillStyle = grad;
+    g.fill();
+    g.stroke();
+
+    // spots
+    g.fillStyle = pal.spot;
+    g.lineWidth = lw * 0.7;
+    const spots = [[-0.24, -0.2, 0.075], [0.02, -0.3, 0.06], [0.25, -0.18, 0.08], [-0.05, -0.12, 0.045]];
+    for (const [sx, sy, sr] of spots) {
+      g.beginPath();
+      g.ellipse(sx * s, sy * s, sr * s * 1.15, sr * s, 0, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+    }
+
+    // eyes
+    const ex = lookX * s * 0.05, ey = lookY * s * 0.04;
+    for (const side of [-1, 1]) {
+      g.fillStyle = OUTLINE;
+      g.beginPath();
+      g.ellipse(side * s * 0.12 + ex, s * 0.17 + ey, s * 0.055, s * 0.075, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = '#fff';
+      g.beginPath();
+      g.arc(side * s * 0.12 + ex + s * 0.018, s * 0.15 + ey, s * 0.02, 0, Math.PI * 2);
+      g.fill();
+    }
+    // smile + tiny fang
+    g.strokeStyle = OUTLINE;
+    g.lineWidth = lw * 0.8;
+    g.beginPath();
+    g.moveTo(-s * 0.08 + ex, s * 0.3 + ey);
+    g.quadraticCurveTo(ex, s * 0.36 + ey, s * 0.08 + ex, s * 0.3 + ey);
+    g.stroke();
+    if (horns) {
+      g.fillStyle = '#fff';
+      g.beginPath();
+      g.moveTo(s * 0.02 + ex, s * 0.325 + ey);
+      g.lineTo(s * 0.05 + ex, s * 0.37 + ey);
+      g.lineTo(s * 0.065 + ex, s * 0.317 + ey);
+      g.closePath();
+      g.fill();
+    }
+  }
+
+  function roundRectPath(g, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+  }
+
+  function mushroomSprite(pxSize, pal, lookX, lookY, horns) {
+    const c = makeCanvas(pxSize * 1.1, pxSize * 1.1);
+    const g = c.getContext('2d');
+    g.translate(c.width / 2, c.height / 2 + pxSize * 0.03);
+    drawMushroom(g, pxSize, pal, lookX, lookY, horns);
+    return c;
+  }
+
+  function segmentSprite(px, pal, light) {
+    const c = makeCanvas(px, px);
+    const g = c.getContext('2d');
+    const r = px / 2 - Math.max(1, px * 0.05);
+    const grad = g.createRadialGradient(px * 0.4, px * 0.36, r * 0.1, px / 2, px / 2, r);
+    grad.addColorStop(0, light ? pal.light : pal.main);
+    grad.addColorStop(0.65, pal.main);
+    grad.addColorStop(1, pal.dark);
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(px / 2, px / 2, r, 0, Math.PI * 2);
+    g.fill();
+    g.lineWidth = Math.max(1, px * 0.07);
+    g.strokeStyle = OUTLINE;
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,.55)';
+    g.beginPath();
+    g.arc(px * 0.38, px * 0.34, r * 0.2, 0, Math.PI * 2);
+    g.fill();
+    return c;
+  }
+
+  function glowSprite(px, color) {
+    const c = makeCanvas(px, px);
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(px / 2, px / 2, 0, px / 2, px / 2, px / 2);
+    grad.addColorStop(0, color);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, px, px);
+    return c;
+  }
+
+  function sporeSprite(px, pal) {
+    const c = makeCanvas(px, px);
+    const g = c.getContext('2d');
+    const halo = g.createRadialGradient(px / 2, px / 2, 0, px / 2, px / 2, px / 2);
+    halo.addColorStop(0, pal.main + 'aa');
+    halo.addColorStop(1, pal.main + '00');
+    g.fillStyle = halo;
+    g.fillRect(0, 0, px, px);
+    const r = px * 0.17;
+    g.fillStyle = pal.main;
+    g.beginPath();
+    g.arc(px / 2, px / 2, r, 0, Math.PI * 2);
+    g.fill();
+    g.lineWidth = Math.max(1, px * 0.04);
+    g.strokeStyle = OUTLINE;
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,.8)';
+    g.beginPath();
+    g.arc(px / 2 - r * 0.35, px / 2 - r * 0.35, r * 0.32, 0, Math.PI * 2);
+    g.fill();
+    return c;
+  }
+
+  // HUD / menu images (size independent of arena), built once.
+  const ICONS = {};
+  function buildIcons() {
+    if (ICONS.red) return;
+    for (const c of COLORS) ICONS[c] = mushroomSprite(128, PAL[c], 0, 0.2, true).toDataURL();
+  }
+
+  // ====================================================================
+  // GAME INSTANCE
+  // ====================================================================
+  function createGame(container, opts) {
+    opts = opts || {};
+    injectCSS();
+    buildIcons();
+
+    // ------------------------------------------------------------------
+    // DOM
+    // ------------------------------------------------------------------
+    const root = document.createElement('div');
+    root.className = 'ag-root';
+    root.tabIndex = 0;
+    if (opts.safeArea) root.classList.add('ag-safe');
+    root.innerHTML = `
+      <div class="ag-hud">
+        <div class="ag-players"></div>
+        <button class="ag-iconbtn ag-pausebtn" tabindex="-1" aria-label="Pause">II</button>
+        <div class="ag-round" aria-label="Round"><small>ROUND</small><b>1</b></div>
+      </div>
+      <div class="ag-stage"><canvas class="ag-canvas"></canvas><div class="ag-toast"></div></div>
+      <div class="ag-touch">
+        <div class="ag-dpad"><span class="ag-u">▲</span><span class="ag-r">▶</span><span class="ag-d">▼</span><span class="ag-l">◀</span></div>
+        <button class="ag-fire" tabindex="-1">FIRE</button>
+      </div>
+      <div class="ag-overlay"><div class="ag-panel"></div></div>`;
+    container.appendChild(root);
+
+    const $ = (sel) => root.querySelector(sel);
+    const hudPlayers = $('.ag-players');
+    const roundEl = $('.ag-round b');
+    const stage = $('.ag-stage');
+    const canvas = $('.ag-canvas');
+    const ctx = canvas.getContext('2d');
+    const toastEl = $('.ag-toast');
+    const overlay = $('.ag-overlay');
+    const panel = $('.ag-panel');
+    const dpad = $('.ag-dpad');
+    const dpadArrows = [$('.ag-u'), $('.ag-r'), $('.ag-d'), $('.ag-l')];
+    const fireBtn = $('.ag-fire');
+    const pauseBtn = $('.ag-pausebtn');
+
+    // ------------------------------------------------------------------
+    // STATE
+    // ------------------------------------------------------------------
+    let state = 'select';          // select | ready | countdown | playing | paused | over
+    let pausedFrom = null;
+    let startRound = 1;            // value of the round picker (ready & game-over screens)
+    let screen = null;             // which overlay is visible
+    let selectedColor = null;
+    let roundNumber = 1;
+    let settings = roundSettings(1);
+    let tickMs = settings.tickMs;
+    let bombTimer = 0;
+    let countdownMs = 0;
+    let goFlashMs = 0;
+    let tickAcc = 0;
+    let simTime = 0;
+    let sporeTimer = 0;
+    let powerAvailable = true;
+    let powerTimer = 0;
+    let endTimer = -1;
+    let winner = null;
+    let humanOutShown = false;
+    let watching = false;
+    let shakeMs = 0;
+    let destroyed = false;
+    let engaged = !!opts.standalone;
+    let touchMode = !!opts.touch;
+    let autopilot = false;
+    let lastNoAmmoToast = 0;
+
+    // Snakes (fixed order red, blue, yellow, green)
+    const snakes = COLORS.map((color, idx) => ({
+      idx, color, pal: PAL[color], spawn: SPAWNS[color],
+      isHuman: false, lives: START_LIVES, state: 'alive',
+      body: [], from: [], dir: SPAWNS[color].dir, queue: [],
+      respawnMs: 0, invMs: 0, shotCd: 0, flashMs: 0,
+      recent: new Int32Array(14).fill(-1), recentPos: 0,
+      px: new Float32Array(N), py: new Float32Array(N),
+      hud: null
+    }));
+    const byColor = {};
+    snakes.forEach((s) => { byColor[s.color] = s; });
+
+    // Spores: fixed pool
+    const spores = [];
+    for (let i = 0; i < SPORE_MAX; i++) spores.push({ active: false, x: 0, y: 0, color: 'red', age: 0, phase: 0 });
+
+    // Shots: fixed pool
+    const shots = [];
+    for (let i = 0; i < 48; i++) shots.push({ active: false, x: 0, y: 0, px: 0, py: 0, dir: 0, sub: 0, cells: 0, owner: null, age: 0 });
+
+    // Boredom Bombs: fixed pool
+    const bombs = [];
+    for (let i = 0; i < 6; i++) bombs.push({ active: false, x: 0, y: 0, r: 1, timer: 0, total: 1, blastMs: 0 });
+
+    // Particles / effects: fixed pools
+    const particles = [];
+    for (let i = 0; i < 420; i++) particles.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, color: '#fff', size: 0.1 });
+    let particleCursor = 0;
+    const rings = [];
+    for (let i = 0; i < 24; i++) rings.push({ active: false, x: 0, y: 0, r0: 0, r1: 1, life: 0, max: 1, color: '#fff', w: 0.2 });
+    const floats = [];
+    for (let i = 0; i < 24; i++) floats.push({ active: false, x: 0, y: 0, text: '', color: '#fff', life: 0, max: 1 });
+
+    // Occupancy & AI scratch buffers (allocated once)
+    const occOwner = new Int8Array(N);     // -1 empty, else snake idx (any segment)
+    const blocked = new Uint8Array(N);
+    const shotDanger = new Uint8Array(N);  // bitmask of shot owners
+    const bfsDist = new Int16Array(N);
+    const bfsFirst = new Int8Array(N);
+    const bfsStamp = new Uint32Array(N);
+    const fillStamp = new Uint32Array(N);
+    const queue = new Int32Array(N);
+    let bfsId = 0, fillId = 0;
+
+    // Rendering resources
+    let cs = 16;                  // cell size in CSS pixels
+    let dpr = 1;
+    let bg = null;
+    let sprites = null;
+
+    // ------------------------------------------------------------------
+    // HUD
+    // ------------------------------------------------------------------
+    function buildHud() {
+      hudPlayers.innerHTML = '';
+      for (const s of snakes) {
+        const chip = document.createElement('div');
+        chip.className = 'ag-chip';
+        chip.style.setProperty('--c', s.pal.main);
+        chip.innerHTML = `<img alt="" src="${ICONS[s.color]}"><div class="ag-chip-info"><div class="ag-hearts"></div><div class="ag-len"></div></div><span class="ag-tag"></span>`;
+        hudPlayers.appendChild(chip);
+        s.hud = { chip, hearts: chip.querySelector('.ag-hearts'), len: chip.querySelector('.ag-len'), tag: chip.querySelector('.ag-tag'), key: '' };
+      }
+    }
+
+    function updateHud() {
+      for (const s of snakes) {
+        const len = s.state === 'alive' ? s.body.length : 0;
+        const key = `${s.lives}|${len}|${s.isHuman}|${s.state}`;
+        if (key === s.hud.key) continue;
+        s.hud.key = key;
+        let h = '';
+        for (let i = 0; i < Math.max(START_LIVES, s.lives); i++) h += `<i class="${i < s.lives ? '' : 'ag-empty'}">♥</i>`;
+        s.hud.hearts.innerHTML = h;
+        s.hud.len.textContent = s.state === 'out' ? 'OUT' : (s.state === 'respawn' ? '…' : (root.classList.contains('ag-narrow') ? `×${len}` : `Length ${len}`));
+        s.hud.chip.classList.toggle('ag-you', s.isHuman);
+        s.hud.chip.classList.toggle('ag-dead', s.state === 'out');
+        s.hud.tag.textContent = s.isHuman ? 'YOU' : '';
+      }
+      const r = String(roundNumber);
+      if (roundEl.textContent !== r) roundEl.textContent = r;
+      const human = humanSnake();
+      fireBtn.classList.toggle('ag-empty', !!human && (human.state !== 'alive' || human.body.length < 2));
+    }
+
+    let toastTimer = 0;
+    function toast(text, color) {
+      toastEl.textContent = text;
+      toastEl.style.color = color || '#fff';
+      toastEl.classList.add('ag-show');
+      toastTimer = 1900;
+    }
+
+    // ------------------------------------------------------------------
+    // OVERLAY SCREENS
+    // ------------------------------------------------------------------
+    function showScreen(name) {
+      screen = name;
+      if (!name) { overlay.classList.remove('ag-show'); return; }
+      panel.innerHTML = screenHTML(name);
+      overlay.classList.add('ag-show');
+    }
+
+    function controlsText() {
+      return touchMode
+        ? 'Left thumb: steer with the pad (or swipe the arena) · Right thumb: FIRE'
+        : 'Arrow keys / WASD to steer · Space to fire · Z to pause';
+    }
+
+    // ---- starting-round picker ----
+    function roundInfo(r) {
+      const rs = roundSettings(r);
+      const parts = [];
+      parts.push(rs.bombs.enabled ? `Boredom: up to ${rs.bombs.maxActive} at once` : 'No Boredom');
+      parts.push(`Opponents: ${DIFFICULTY[rs.aiLevel].name}`);
+      const pct = Math.round((ROUND_TUNING.baseTickMs / rs.tickMs - 1) * 100);
+      parts.push(pct > 0 ? `Speed +${pct}%` : 'Normal speed');
+      return parts.join(' · ');
+    }
+    function roundPickerHTML() {
+      return `<div class="ag-roundsel"><div class="ag-rs-label">SELECT STARTING ROUND</div>
+        <div class="ag-rs-row"><button class="ag-rs-btn" tabindex="-1" data-step="-1" aria-label="Lower starting round"${startRound <= 1 ? ' disabled' : ''}>−</button>
+        <div class="ag-rs-val">ROUND<b>${startRound}</b></div>
+        <button class="ag-rs-btn" tabindex="-1" data-step="1" aria-label="Higher starting round">+</button></div>
+        <div class="ag-rs-info">${roundInfo(startRound)}</div></div>`;
+    }
+    function pickerVisible() {
+      return screen === 'ready' || screen === 'out' || (screen === 'over' && !humanWon());
+    }
+    function setStartRound(r) {
+      startRound = Math.max(1, Math.floor(r) || 1);
+      const val = panel.querySelector('.ag-rs-val b');
+      if (!val) return;
+      val.textContent = String(startRound);
+      panel.querySelector('.ag-rs-info').textContent = roundInfo(startRound);
+      panel.querySelector('[data-step="-1"]').disabled = startRound <= 1;
+    }
+    // press-and-hold on − / + repeats, speeding up
+    let holdTimer = 0;
+    function stopHold() { if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; } }
+    function onStepDown(e) {
+      const btn = e.target.closest('[data-step]');
+      if (!btn || btn.disabled) return;
+      e.preventDefault();
+      const stepBy = +btn.dataset.step;
+      setStartRound(startRound + stepBy);
+      let delay = 420;
+      const repeat = () => {
+        if (stepBy < 0 && startRound <= 1) { stopHold(); return; }
+        setStartRound(startRound + stepBy);
+        delay = Math.max(60, delay * 0.8);
+        holdTimer = setTimeout(repeat, delay);
+      };
+      stopHold();
+      holdTimer = setTimeout(repeat, delay);
+    }
+
+    function screenHTML(name) {
+      const human = humanSnake();
+      if (name === 'select') {
+        return `<div class="ag-h">Choose your color</div><div class="ag-sub">Three computer opponents take the other colors.</div>
+          <div class="ag-picks">${COLORS.map((c, i) => `<button class="ag-pick" tabindex="-1" data-act="pick" data-color="${c}" style="--c:${PAL[c].main}"><img alt="" src="${ICONS[c]}">${PAL[c].name}${touchMode ? '' : `<kbd>${i + 1}</kbd>`}</button>`).join('')}</div>`;
+      }
+      if (name === 'ready') {
+        const p = PAL[selectedColor];
+        return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}"><div class="ag-h" style="color:${p.main}">You are ${p.name}</div>
+          ${roundPickerHTML()}
+          <div class="ag-btns" style="margin-bottom:16px"><button class="ag-btn" tabindex="-1" data-act="start">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>
+          <ul class="ag-rules">
+            <li><span class="ag-dot" style="background:${p.main}"></span><span><b>Eat ${p.name.toLowerCase()} spores</b> to grow. Other colors shrink you.</span></li>
+            <li><span class="ag-dot" style="background:#ff7b5c"></span><span><b>Firing costs 1 segment</b> and blasts ${SHOT_DAMAGE} off whoever it hits.</span></li>
+            <li><span class="ag-dot" style="background:#fff"></span><span><b>Bump a shorter rival</b> to take one of their lives — you lose length equal to theirs.</span></li>
+            <li><span class="ag-dot" style="background:${GOLD.main}"></span><span><b>Golden mushroom</b> in the center ring: +${POWER_GROWTH}. Enter through the four gaps.</span></li>
+            <li><span class="ag-dot" style="background:#b07cff"></span><span>Sides wrap around. Top &amp; bottom walls hurt, except the glowing purple gates.</span></li>
+            <li><span class="ag-dot" style="background:#9aa3b5"></span><span>From Round 2, <b>Boredom</b> storms appear. Get out of the circle before the countdown hits zero.</span></li>
+          </ul>
+          <div class="ag-keys" style="margin-bottom:0">${controlsText()}</div>`;
+      }
+      if (name === 'pause') {
+        return `<div class="ag-h" style="font-size:34px;letter-spacing:.12em">PAUSED</div><div class="ag-sub">Round ${roundNumber}</div><div class="ag-keys">${controlsText()}</div>
+          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="resume">RESUME</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="quit">Quit match</button></div>`;
+      }
+      if (name === 'out') {
+        return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}" style="filter:grayscale(.8);opacity:.7"><div class="ag-h">Game over</div><div class="ag-sub">You ran out of lives in Round ${roundNumber}.</div>
+          ${roundPickerHTML()}
+          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="watch">Watch</button></div>`;
+      }
+      if (name === 'over') {
+        const w = winner;
+        const title = !w ? 'Draw!' : (w.isHuman ? 'You win!' : `${w.pal.name} wins`);
+        const color = w ? w.pal.main : '#fff';
+        if (humanWon()) {
+          const nxt = roundSettings(roundNumber + 1);
+          const notes = [];
+          if (nxt.bombs.enabled && !settings.bombs.enabled) notes.push('Boredom arrives');
+          else if (nxt.bombs.enabled) notes.push('more Boredom');
+          if (nxt.aiLevel > settings.aiLevel) notes.push('tougher opponents');
+          if (nxt.tickMs < settings.tickMs) notes.push('faster');
+          return `${w ? `<img class="ag-hero" alt="" src="${ICONS[w.color]}">` : ''}<div class="ag-win" style="color:${color}">Round ${roundNumber} cleared!</div>
+          <div class="ag-sub">Next: Round ${roundNumber + 1}${notes.length ? ' — ' + notes.join(', ') : ''}</div>
+          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="next">NEXT ROUND</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Quit run</button></div>`;
+        }
+        return `${w ? `<img class="ag-hero" alt="" src="${ICONS[w.color]}">` : ''}<div class="ag-win" style="color:${color}">${title}</div>
+          <div class="ag-sub">Game over in Round ${roundNumber}.</div>
+          ${roundPickerHTML()}
+          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>`;
+      }
+      return '';
+    }
+
+    function onOverlayClick(e) {
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      action(btn.dataset.act, btn.dataset.color);
+    }
+
+    function action(act, color) {
+      if (act === 'pick') { chooseColor(color); return; }
+      if (act === 'start') { startRun(startRound); return; }
+      if (act === 'select' || act === 'quit') { newRun(); state = 'select'; resetMatchVisuals(); showScreen('select'); return; }
+      if (act === 'resume') { resume(); return; }
+      if (act === 'next') { roundNumber++; startMatch(); return; }
+      if (act === 'newgame' || act === 'again') { startRun(startRound); return; }
+      if (act === 'watch') { watching = true; showScreen(null); return; }
+    }
+
+    function chooseColor(color) {
+      if (!PAL[color]) return;
+      selectedColor = color;
+      newRun();
+      startRound = 1;
+      for (const s of snakes) s.isHuman = s.color === color;
+      state = 'ready';
+      resetMatchVisuals();
+      showScreen('ready');
+      updateHud();
+    }
+
+    function difficulty() {
+      return DIFFICULTY[settings.aiLevel];
+    }
+
+    // Reset everything round-related back to Round 1 (no match started).
+    function newRun() {
+      roundNumber = 1;
+      applyRound();
+      clearBombs();
+    }
+
+    // Begin a brand-new run on the chosen round. Uses the same roundSettings() as natural progression.
+    function startRun(round) {
+      roundNumber = Math.max(1, Math.floor(round) || 1);
+      applyRound();
+      startMatch();
+    }
+
+    function applyRound() {
+      settings = roundSettings(roundNumber);
+      tickMs = settings.tickMs;
+    }
+
+    function humanWon() {
+      const h = humanSnake();
+      return !!(h && winner === h);
+    }
+
+    // ------------------------------------------------------------------
+    // MATCH LIFECYCLE
+    // ------------------------------------------------------------------
+    function resetMatchVisuals() {
+      // Lay out snakes in their corners without starting play (background for menus).
+      for (const s of snakes) {
+        s.lives = START_LIVES;
+        spawnSnake(s, false);
+      }
+      for (const sp of spores) sp.active = false;
+      for (const sh of shots) sh.active = false;
+      for (const p of particles) p.active = false;
+      for (const r of rings) r.active = false;
+      for (const f of floats) f.active = false;
+      clearBombs();
+      powerAvailable = true;
+      powerTimer = 0;
+      winner = null;
+      endTimer = -1;
+      rebuildOcc();
+    }
+
+    function startMatch() {
+      if (!selectedColor) { showScreen('select'); return; }
+      applyRound();
+      resetMatchVisuals();
+      bombTimer = ROUND_TUNING.bomb.firstDelayMs;
+      for (let i = 0; i < SPORE_START; i++) spawnSpore();
+      tickAcc = 0;
+      simTime = 0;
+      sporeTimer = 0;
+      humanOutShown = false;
+      watching = false;
+      pausedFrom = null;
+      shakeMs = 0;
+      stopHold();
+      countdownMs = 3000;
+      goFlashMs = 0;
+      state = 'countdown';
+      showScreen(null);
+      updateHud();
+      if (settings.bombs.enabled && roundNumber === ROUND_TUNING.bomb.startRound) toast('Round ' + roundNumber + ' — watch out for Boredom!', '#c9d0e0');
+      else if (roundNumber > 1) toast('Round ' + roundNumber, '#ffd23f');
+      root.focus({ preventScroll: true });
+      engaged = true;
+    }
+
+    function pause() {
+      if (state !== 'playing' && state !== 'countdown') return;
+      pausedFrom = state;
+      state = 'paused';
+      showScreen('pause');
+    }
+
+    function resume() {
+      if (state !== 'paused') return;
+      state = pausedFrom || 'playing';
+      pausedFrom = null;
+      // Restore the "out" prompt if the human was already eliminated and not watching.
+      const h = humanSnake();
+      showScreen(h && h.state === 'out' && !watching ? 'out' : null);
+    }
+
+    function humanSnake() { return selectedColor ? byColor[selectedColor] : null; }
+
+    function spawnSnake(s, withInvincibility) {
+      const sp = s.spawn;
+      s.body.length = 0;
+      for (let k = 0; k < START_LEN; k++) {
+        s.body.push({ x: (sp.x - DX[sp.dir] * k + COLS) % COLS, y: sp.y - DY[sp.dir] * k });
+      }
+      syncFrom(s);
+      s.dir = sp.dir;
+      s.queue.length = 0;
+      s.state = s.lives > 0 ? 'alive' : 'out';
+      if (s.state === 'out') s.body.length = 0;
+      s.invMs = withInvincibility ? INVINCIBLE_MS : 0;
+      s.shotCd = 0;
+      s.flashMs = 0;
+      s.respawnMs = 0;
+      s.recent.fill(-1);
+    }
+
+    function syncFrom(s) {
+      const b = s.body, f = s.from;
+      f.length = b.length;
+      for (let i = 0; i < b.length; i++) {
+        if (!f[i]) f[i] = { x: 0, y: 0 };
+        f[i].x = b[i].x;
+        f[i].y = b[i].y;
+      }
+    }
+
+    const deathStats = {};
+    function loseLife(s, killer, cause) {
+      if (s.state !== 'alive') return false;
+      deathStats[cause] = (deathStats[cause] || 0) + 1;
+      s.lives = Math.max(0, s.lives - 1);
+      // Burst along the body
+      for (let i = 0; i < s.body.length; i += 1) {
+        const seg = s.body[i];
+        burst(seg.x, seg.y, s.pal.main, i === 0 ? 14 : 4, i === 0 ? 7 : 4);
+      }
+      if (s.body.length) ring(s.body[0].x, s.body[0].y, s.pal.main, 0.4, 3.2, 500, 0.25);
+      s.body.length = 0;
+      s.from.length = 0;
+      s.queue.length = 0;
+      if (s.lives <= 0) {
+        s.state = 'out';
+        toast(s.isHuman ? 'You are out of lives!' : `${s.pal.name} is eliminated!`, s.pal.main);
+      } else {
+        s.state = 'respawn';
+        s.respawnMs = RESPAWN_DELAY_MS;
+        if (s.isHuman) toast(`You lost a life${cause ? ' — ' + cause : ''}`, s.pal.main);
+        else if (killer && killer.isHuman) toast(`You knocked out ${s.pal.name}!`, killer.pal.main);
+      }
+      if (s.isHuman) { shakeMs = 380; clearBombs(); }
+      return true;
+    }
+
+    // Remove up to n tail segments (never below 1). Returns segments removed.
+    function shrink(s, n) {
+      let removed = 0;
+      while (removed < n && s.body.length > 1) {
+        const t = s.body.pop();
+        burst(t.x, t.y, s.pal.main, 5, 3);
+        removed++;
+      }
+      return removed;
+    }
+
+    function grow(s, n) {
+      for (let i = 0; i < n; i++) {
+        const t = s.body[s.body.length - 1];
+        s.body.push({ x: t.x, y: t.y });
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // SIMULATION
+    // ------------------------------------------------------------------
+    function step(dt) {
+      // True pause: nothing advances (no timers, effects, bombs or movement).
+      if (state === 'paused') return;
+      updateEffects(dt);
+      if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toastEl.classList.remove('ag-show'); }
+      if (shakeMs > 0) shakeMs -= dt;
+      if (goFlashMs > 0) goFlashMs -= dt;
+
+      if (state === 'countdown') {
+        countdownMs -= dt;
+        if (countdownMs <= 0) {
+          state = 'playing';
+          goFlashMs = 700;
+        }
+        return;
+      }
+      if (state !== 'playing') return;
+
+      simTime += dt;
+      for (const s of snakes) {
+        if (s.invMs > 0) s.invMs -= dt;
+        if (s.shotCd > 0) s.shotCd -= dt;
+        if (s.flashMs > 0) s.flashMs -= dt;
+        if (s.state === 'respawn') {
+          s.respawnMs -= dt;
+          if (s.respawnMs <= 0) {
+            spawnSnake(s, true);
+            ring(s.spawn.x, s.spawn.y, s.pal.main, 0.3, 2.6, 450, 0.2);
+            if (s.isHuman) toast('Back in! Briefly invincible.', s.pal.main);
+          }
+        }
+      }
+
+      // spores
+      sporeTimer += dt;
+      if (sporeTimer >= SPORE_SPAWN_MS) { sporeTimer = 0; spawnSpore(); }
+      for (const sp of spores) {
+        if (!sp.active) continue;
+        sp.age += dt;
+        if (sp.age >= SPORE_LIFE_MS) { sp.active = false; puff(sp.x, sp.y, PAL[sp.color].main, 4); }
+      }
+
+      // central power-up respawn
+      if (!powerAvailable) {
+        powerTimer -= dt;
+        if (powerTimer <= 0) {
+          powerAvailable = true;
+          ring(CX, CY, GOLD.main, 0.2, 3, 600, 0.2);
+          toast('The golden mushroom is back!', GOLD.main);
+        }
+      }
+
+      updateShots(dt);
+      updateBombs(dt);
+
+      tickAcc += dt;
+      while (tickAcc >= tickMs) {
+        tickAcc -= tickMs;
+        gameTick();
+        if (state !== 'playing') break;
+      }
+
+      checkEnd(dt);
+    }
+
+    function gameTick() {
+      rebuildOcc();
+      buildShotDanger();
+
+      // 1) decide directions
+      for (const s of snakes) {
+        if (s.state !== 'alive' || !s.body.length) continue;
+        if (s.isHuman && !autopilot) consumeHumanInput(s);
+        else if (!s.noAI) aiThink(s);
+      }
+
+      // 2) move
+      for (const s of snakes) {
+        if (s.state !== 'alive') continue;
+        if (!s.body.length) { loseLife(s, null, 'lost'); continue; } // safeguard
+        moveSnake(s);
+      }
+
+      // 3) snake-vs-snake combat (each pair resolved at most once per tick)
+      for (let a = 0; a < 4; a++) {
+        for (let b = a + 1; b < 4; b++) {
+          const A = snakes[a], B = snakes[b];
+          if (A.state !== 'alive' || B.state !== 'alive' || !A.body.length || !B.body.length) continue;
+          if (!(headInBody(A.body[0], B.body) || headInBody(B.body[0], A.body))) continue;
+          if (A.invMs > 0 || B.invMs > 0) continue; // spawn protection: pass through
+          resolveCombat(A, B);
+        }
+      }
+
+      // 4) pickups
+      for (const s of snakes) {
+        if (s.state !== 'alive' || !s.body.length) continue;
+        const h = s.body[0];
+        for (const sp of spores) {
+          if (!sp.active || sp.x !== h.x || sp.y !== h.y) continue;
+          sp.active = false;
+          if (sp.color === s.color) {
+            grow(s, 1);
+            sparkle(h.x, h.y, s.pal.light, 8);
+            floatText(h.x, h.y - 0.6, '+1', s.pal.light);
+          } else {
+            const lost = shrink(s, 1);
+            puff(h.x, h.y, '#8a8f98', 7);
+            floatText(h.x, h.y - 0.6, lost ? '-1' : '0', '#c9ccd3');
+          }
+        }
+        if (powerAvailable && h.x === CX && h.y === CY) {
+          powerAvailable = false;
+          powerTimer = POWER_RESPAWN_MS;
+          grow(s, POWER_GROWTH);
+          sparkle(CX, CY, GOLD.main, 26);
+          ring(CX, CY, GOLD.main, 0.3, 3.5, 550, 0.3);
+          floatText(CX, CY - 0.8, `+${POWER_GROWTH}`, GOLD.light);
+          toast(s.isHuman ? `Golden mushroom! +${POWER_GROWTH}` : `${s.pal.name} grabbed the golden mushroom`, s.isHuman ? GOLD.main : s.pal.main);
+        }
+      }
+
+      // 5) shots vs snakes that moved into them
+      rebuildOcc();
+      for (const sh of shots) if (sh.active) shotHitTest(sh);
+
+      for (const s of snakes) {
+        if (s.state === 'alive' && s.body.length) {
+          s.recent[s.recentPos] = s.body[0].y * COLS + s.body[0].x;
+          s.recentPos = (s.recentPos + 1) % s.recent.length;
+        }
+      }
+      rebuildOcc();
+      updateHud();
+    }
+
+    function headInBody(h, body) {
+      for (let i = 0; i < body.length; i++) if (body[i].x === h.x && body[i].y === h.y) return true;
+      return false;
+    }
+
+    function resolveCombat(A, B) {
+      const la = A.body.length, lb = B.body.length;
+      const hit = A.body[0];
+      burst(hit.x, hit.y, '#ffffff', 14, 6);
+      ring(hit.x, hit.y, '#ffffff', 0.2, 2.2, 320, 0.18);
+      if (la === lb) {
+        loseLife(A, B, 'tie collision');
+        loseLife(B, A, 'tie collision');
+        if (!A.isHuman && !B.isHuman) toast(`${A.pal.name} and ${B.pal.name} collided — both lose a life`);
+        else toast(`Equal length (${la}) — both lose a life`, '#fff');
+        return;
+      }
+      const W = la > lb ? A : B, L = la > lb ? B : A;
+      const lLen = Math.min(la, lb);
+      const wLen = Math.max(la, lb);
+      loseLife(L, W, `${W.pal.name} was longer`);
+      const lost = shrink(W, lLen);
+      W.flashMs = 200;
+      if (W.body.length) floatText(W.body[0].x, W.body[0].y - 0.8, `-${lost}`, '#fff');
+      if (W.isHuman) toast(`You beat ${L.pal.name} (${wLen} vs ${lLen}) — cost ${lost} length`, W.pal.main);
+      else if (L.isHuman) toast(`${W.pal.name} was longer (${wLen} vs ${lLen})`, W.pal.main);
+    }
+
+    function checkEnd(dt) {
+      if (endTimer >= 0) {
+        endTimer -= dt;
+        if (endTimer < 0) finishMatch();
+        return;
+      }
+      let alive = 0, last = null;
+      for (const s of snakes) if (s.lives > 0) { alive++; last = s; }
+      if (alive <= 1) {
+        winner = last;
+        endTimer = 1100;
+        if (winner) ring(winner.body.length ? winner.body[0].x : CX, winner.body.length ? winner.body[0].y : CY, winner.pal.main, 0.5, 6, 900, 0.3);
+        return;
+      }
+      const h = humanSnake();
+      if (h && h.state === 'out' && !humanOutShown && !autopilot) {
+        humanOutShown = true;
+        startRound = 1;
+        showScreen('out');
+      }
+    }
+
+    function finishMatch() {
+      state = 'over';
+      const h = humanSnake();
+      if (!h || winner !== h) clearBombs(); // run over
+      if (winner) {
+        const w = winner;
+        for (let i = 0; i < 4; i++) sparkle(w.body.length ? w.body[0].x : CX, w.body.length ? w.body[0].y : CY, w.pal.main, 10);
+      }
+      startRound = 1;
+      showScreen('over');
+      updateHud();
+    }
+
+    // ------------------------------------------------------------------
+    // MOVEMENT
+    // ------------------------------------------------------------------
+    function queueTurn(d) {
+      const h = humanSnake();
+      if (!h || (state !== 'playing' && state !== 'countdown')) return;
+      const last = h.queue.length ? h.queue[h.queue.length - 1] : h.dir;
+      if (d === last || d === OPP[last]) return;
+      if (h.queue.length < 3) h.queue.push(d);
+    }
+
+    function consumeHumanInput(s) {
+      while (s.queue.length) {
+        const d = s.queue.shift();
+        if (d !== s.dir && d !== OPP[s.dir]) { s.dir = d; break; }
+      }
+    }
+
+    function occupiesSelf(s, idx) {
+      const x = ix(idx), y = iy(idx);
+      // tail cell is vacated this move (unless duplicated by growth)
+      for (let i = 0; i < s.body.length - 1; i++) if (s.body[i].x === x && s.body[i].y === y) return true;
+      return false;
+    }
+
+    function moveSnake(s) {
+      const h = s.body[0];
+      let d = s.dir;
+      let n = stepIdx(h.x, h.y, d);
+      if (n < 0) { wallFlash(h.x, h.y, d); loseLife(s, null, 'hit the wall'); return; }
+
+      if (OBSTACLE[n]) {
+        // Bounce: slide sideways toward the nearest opening; reverse if boxed in.
+        bump(h.x + DX[d] * 0.5, h.y + DY[d] * 0.5);
+        let best = -1, bestScore = Infinity;
+        for (const nd of [(d + 1) % 4, (d + 3) % 4]) {
+          const m = stepIdx(h.x, h.y, nd);
+          if (m < 0 || OBSTACLE[m] || occupiesSelf(s, m)) continue;
+          let sc = gapDistance(ix(m), iy(m));
+          if (s.queue.length && s.queue[0] === nd) sc -= 100; // honor a pending player turn
+          if (sc < bestScore) { bestScore = sc; best = nd; }
+        }
+        s.queue.length = 0;
+        if (best < 0) { reverseSnake(s); return; }
+        d = best;
+        s.dir = d;
+        n = stepIdx(h.x, h.y, d);
+      }
+
+      // record previous positions for interpolation
+      syncFrom(s);
+      const t = s.body.pop();
+      if (!t) return;
+      t.x = ix(n);
+      t.y = iy(n);
+      s.body.unshift(t);
+
+      for (let i = 1; i < s.body.length; i++) {
+        if (s.body[i].x === t.x && s.body[i].y === t.y) {
+          // ignore stacked growth duplicates at the very tail
+          if (i === s.body.length - 1 && s.body.length > 1 && s.body[i - 1].x === t.x && s.body[i - 1].y === t.y) continue;
+          loseLife(s, null, 'ran into yourself');
+          return;
+        }
+      }
+    }
+
+    function reverseSnake(s) {
+      if (s.body.length <= 1) { s.dir = OPP[s.dir]; return; }
+      s.body.reverse();
+      const a = s.body[0], b = s.body[1];
+      let dx = a.x - b.x, dy = a.y - b.y;
+      if (dx > 1) dx = -1; else if (dx < -1) dx = 1;
+      if (dy > 1) dy = -1; else if (dy < -1) dy = 1;
+      let nd = OPP[s.dir];
+      for (let k = 0; k < 4; k++) if (DX[k] === dx && DY[k] === dy) nd = k;
+      s.dir = nd;
+      syncFrom(s);
+    }
+
+    function gapDistance(x, y) {
+      let best = Infinity;
+      for (const g of GAP_POINTS) best = Math.min(best, wrapDist(x, y, g[0], g[1]));
+      return best;
+    }
+
+    function rebuildOcc() {
+      occOwner.fill(-1);
+      for (const s of snakes) {
+        if (s.state !== 'alive') continue;
+        for (let i = s.body.length - 1; i >= 0; i--) {
+          const b = s.body[i];
+          occOwner[b.y * COLS + b.x] = s.idx;
+        }
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // SHOOTING
+    // ------------------------------------------------------------------
+    function fire(s) {
+      if (!s || s.state !== 'alive' || !s.body.length) return false;
+      if (s.body.length < 2) {
+        if (s.isHuman && simTime - lastNoAmmoToast > 1500) { lastNoAmmoToast = simTime; toast('Too short to fire — eat your spores'); }
+        return false;
+      }
+      if (s.shotCd > 0) return false;
+      const h = s.body[0];
+      const n = stepIdx(h.x, h.y, s.dir);
+      if (n < 0 || OBSTACLE[n]) return false;
+      let sh = null;
+      for (const c of shots) if (!c.active) { sh = c; break; }
+      if (!sh) return false;
+      const tail = s.body.pop();
+      puff(tail.x, tail.y, s.pal.main, 4);
+      sh.active = true;
+      sh.x = h.x; sh.y = h.y;
+      sh.px = h.x; sh.py = h.y;
+      sh.dir = s.dir;
+      sh.sub = 0.3;
+      sh.cells = 0;
+      sh.owner = s;
+      sh.age = 0;
+      s.shotCd = SHOT_COOLDOWN_MS;
+      burst(h.x + DX[s.dir] * 0.6, h.y + DY[s.dir] * 0.6, s.pal.light, 5, 3);
+      updateHud();
+      return true;
+    }
+
+    function updateShots(dt) {
+      const move = SHOT_SPEED * dt / 1000;
+      for (const sh of shots) {
+        if (!sh.active) continue;
+        sh.age += dt;
+        sh.sub += move;
+        while (sh.active && sh.sub >= 1) {
+          sh.sub -= 1;
+          const n = stepIdx(sh.x, sh.y, sh.dir);
+          if (n < 0 || OBSTACLE[n]) {
+            explodeShot(sh, sh.x + DX[sh.dir] * 0.5, sh.y + DY[sh.dir] * 0.5, false);
+            break;
+          }
+          sh.px = sh.x; sh.py = sh.y;
+          sh.x = ix(n); sh.y = iy(n);
+          sh.cells++;
+          if (shotHitTest(sh)) break;
+          if (sh.cells >= SHOT_RANGE) {
+            sh.active = false;
+            puff(sh.x, sh.y, sh.owner.pal.light, 6);
+          }
+        }
+      }
+      // shots cancel each other
+      for (let i = 0; i < shots.length; i++) {
+        const a = shots[i];
+        if (!a.active) continue;
+        for (let j = i + 1; j < shots.length; j++) {
+          const b = shots[j];
+          if (!b.active || a.owner === b.owner) continue;
+          const same = a.x === b.x && a.y === b.y;
+          const crossed = a.x === b.px && a.y === b.py && b.x === a.px && b.y === a.py;
+          if (same || crossed) {
+            explodeShot(a, (a.x + b.x) / 2, (a.y + b.y) / 2, false);
+            b.active = false;
+            break;
+          }
+        }
+      }
+    }
+
+    function shotHitTest(sh) {
+      const owner = occOwner[sh.y * COLS + sh.x];
+      if (owner < 0) return false;
+      const t = snakes[owner];
+      if (t === sh.owner || t.state !== 'alive' || t.invMs > 0) return false;
+      if (!headInBody({ x: sh.x, y: sh.y }, t.body)) return false;
+      explodeShot(sh, sh.x, sh.y, true);
+      t.flashMs = 220;
+      if (t.body.length <= 1) {
+        loseLife(t, sh.owner, 'blasted');
+      } else {
+        const lost = shrink(t, Math.min(SHOT_DAMAGE, t.body.length - 1));
+        floatText(t.body[0].x, t.body[0].y - 0.8, `-${lost}`, '#ffb4a2');
+        if (t.isHuman) { toast(`Hit by ${sh.owner.pal.name}! -${lost}`, sh.owner.pal.main); shakeMs = 260; }
+        else if (sh.owner.isHuman) toast(`Direct hit on ${t.pal.name}! -${lost}`, sh.owner.pal.main);
+      }
+      rebuildOcc();
+      updateHud();
+      return true;
+    }
+
+    function explodeShot(sh, x, y, big) {
+      sh.active = false;
+      const c = sh.owner ? sh.owner.pal.main : '#fff';
+      burst(x, y, c, big ? 22 : 8, big ? 8 : 4);
+      burst(x, y, '#fff6d6', big ? 10 : 3, big ? 5 : 3);
+      ring(x, y, c, 0.2, big ? 2.8 : 1.2, big ? 380 : 220, big ? 0.28 : 0.14);
+    }
+
+    function buildShotDanger() {
+      shotDanger.fill(0);
+      const look = Math.ceil(SHOT_SPEED * tickMs * 2.2 / 1000) + 1;
+      for (const sh of shots) {
+        if (!sh.active) continue;
+        const bit = 1 << sh.owner.idx;
+        let x = sh.x, y = sh.y;
+        shotDanger[y * COLS + x] |= bit;
+        for (let k = 0; k < look; k++) {
+          const n = stepIdx(x, y, sh.dir);
+          if (n < 0 || OBSTACLE[n]) break;
+          shotDanger[n] |= bit;
+          x = ix(n); y = iy(n);
+        }
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // BOREDOM BOMBS (reusable hazard: spawn -> countdown -> detonate)
+    // ------------------------------------------------------------------
+    function clearBombs() {
+      for (const b of bombs) b.active = false;
+    }
+
+    function activeBombCount() {
+      let n = 0;
+      for (const b of bombs) if (b.active && b.timer > 0) n++;
+      return n;
+    }
+
+    function updateBombs(dt) {
+      const cfg = settings.bombs;
+      for (const b of bombs) {
+        if (!b.active) continue;
+        if (b.timer > 0) {
+          b.timer -= dt;
+          if (b.timer <= 0) detonateBomb(b);
+        } else {
+          b.blastMs -= dt;
+          if (b.blastMs <= 0) b.active = false;
+        }
+      }
+      if (!cfg.enabled) return;
+      bombTimer -= dt;
+      if (bombTimer <= 0) {
+        if (activeBombCount() < cfg.maxActive && spawnBomb()) bombTimer = cfg.intervalMs;
+        else bombTimer = 600; // no fair spot right now — try again shortly
+      }
+    }
+
+    // Returns true when a bomb was placed. Placement keeps the circle inside the arena,
+    // away from respawn corners and never overlapping another active bomb.
+    function spawnBomb(fx, fy, fr, ftimer) {
+      const cfg = settings.bombs;
+      let slot = null;
+      for (const b of bombs) if (!b.active) { slot = b; break; }
+      if (!slot) return false;
+      const r = fr || Math.min(BOMB_MAX_RADIUS, cfg.radius * (1 - Math.random() * ROUND_TUNING.bomb.radiusJitter));
+      for (let tries = 0; tries < 50; tries++) {
+        const x = fx !== undefined ? fx : r - 0.5 + Math.random() * (COLS - 2 * r);
+        const y = fy !== undefined ? fy : r - 0.5 + Math.random() * (ROWS - 2 * r);
+        let ok = fx !== undefined;
+        if (!ok) {
+          ok = true;
+          for (const c of COLORS) {
+            const sp = SPAWNS[c];
+            if (Math.hypot(x - sp.x, y - sp.y) < r + 2) { ok = false; break; }
+          }
+          for (const o of bombs) {
+            if (ok && o.active && o !== slot && Math.hypot(x - o.x, y - o.y) < r + o.r + 1) ok = false;
+          }
+        }
+        if (!ok) continue;
+        slot.active = true;
+        slot.x = x; slot.y = y; slot.r = r;
+        slot.total = ftimer || cfg.countdownMs;
+        slot.timer = slot.total;
+        slot.blastMs = 0;
+        return true;
+      }
+      return false;
+    }
+
+    function insideBomb(b, x, y) {
+      return Math.hypot(x - b.x, y - b.y) <= b.r;
+    }
+
+    function detonateBomb(b) {
+      b.timer = 0;
+      b.blastMs = ROUND_TUNING.bomb.detonationMs;
+      ring(b.x, b.y, '#ffd9a0', b.r * 0.3, b.r * 1.15, 520, 0.35);
+      ring(b.x, b.y, '#ffffff', 0.2, b.r * 0.8, 360, 0.25);
+      const count = Math.round(10 + b.r * 6);
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2, d = Math.random() * b.r * 0.8;
+        spawnParticle(b.x + Math.cos(a) * d, b.y + Math.sin(a) * d, Math.cos(a) * 3, Math.sin(a) * 3, 400 + Math.random() * 300, i % 3 ? '#9aa3b5' : '#ffb36b', 0.14 + Math.random() * 0.12);
+      }
+      const h = humanSnake();
+      if (h && h.state === 'alive' && h.body.length && Math.hypot(h.body[0].x - b.x, h.body[0].y - b.y) < b.r + 4) shakeMs = 380;
+      for (const s of snakes) {
+        if (s.state !== 'alive' || !s.body.length) continue;
+        if (insideBomb(b, s.body[0].x, s.body[0].y)) {
+          loseLife(s, null, 'caught in Boredom');
+          if (!s.isHuman) toast(`${s.pal.name} was caught in Boredom`, s.pal.main);
+          continue;
+        }
+        // Head escaped: any part of the body still inside is blown off (from the first segment inside to the tail).
+        for (let i = 1; i < s.body.length; i++) {
+          if (!insideBomb(b, s.body[i].x, s.body[i].y)) continue;
+          const lost = s.body.length - i;
+          for (let k = i; k < s.body.length; k++) burst(s.body[k].x, s.body[k].y, s.pal.main, 3, 3);
+          s.body.length = i;
+          s.from.length = Math.min(s.from.length, i);
+          floatText(s.body[0].x, s.body[0].y - 0.8, `-${lost}`, '#c9d0e0');
+          if (s.isHuman) toast(`Boredom blew off ${lost} segment${lost === 1 ? '' : 's'}`, '#c9d0e0');
+          break;
+        }
+      }
+      rebuildOcc();
+      updateHud();
+    }
+
+    // Penalty for an AI stepping onto (x,y): 0 when safe, larger the deeper and the closer to detonation.
+    function bombPenalty(x, y) {
+      let pen = 0;
+      for (const b of bombs) {
+        if (!b.active || b.timer <= 0) continue;
+        const d = Math.hypot(x - b.x, y - b.y);
+        if (d > b.r + 0.6) continue;
+        const depth = b.r + 0.6 - d;                    // cells from the edge
+        const urgency = 1 - b.timer / b.total;           // 0 at spawn, 1 at detonation
+        const tooLate = b.timer < (depth + 1.5) * tickMs;
+        pen += (250 + 2500 * urgency) * (0.5 + depth) + (tooLate ? 20000 : 0);
+      }
+      return pen;
+    }
+
+    // ------------------------------------------------------------------
+    // SPORES
+    // ------------------------------------------------------------------
+    function spawnSpore() {
+      let slot = null;
+      const counts = [0, 0, 0, 0];
+      for (const sp of spores) {
+        if (sp.active) counts[COLORS.indexOf(sp.color)]++;
+        else if (!slot) slot = sp;
+      }
+      if (!slot) return false;
+      // balanced: pick randomly among the least-represented colors
+      const min = Math.min(counts[0], counts[1], counts[2], counts[3]);
+      const pool = [];
+      for (let i = 0; i < 4; i++) if (counts[i] === min) pool.push(i);
+      const color = COLORS[pool[(Math.random() * pool.length) | 0]];
+      for (let tries = 0; tries < 80; tries++) {
+        const x = (Math.random() * COLS) | 0;
+        const y = 1 + ((Math.random() * (ROWS - 2)) | 0);
+        const i = y * COLS + x;
+        if (OBSTACLE[i] || i === CENTER_IDX || occOwner[i] >= 0) continue;
+        let bad = false;
+        for (const sp of spores) if (sp.active && sp.x === x && sp.y === y) { bad = true; break; }
+        if (bad) continue;
+        for (const s of snakes) {
+          if (s.state === 'alive' && s.body.length && wrapDist(x, y, s.body[0].x, s.body[0].y) < 3) { bad = true; break; }
+          if (wrapDist(x, y, s.spawn.x, s.spawn.y) < 2) { bad = true; break; }
+        }
+        if (bad) continue;
+        slot.active = true;
+        slot.x = x; slot.y = y;
+        slot.color = color;
+        slot.age = 0;
+        slot.phase = Math.random() * 6.28;
+        return true;
+      }
+      return false;
+    }
+
+    // ------------------------------------------------------------------
+    // AI
+    // ------------------------------------------------------------------
+    function aiThink(ai) {
+      const diff = difficulty();
+      const h = ai.body[0];
+      const len = ai.body.length;
+      const hIdx = h.y * COLS + h.x;
+
+      // blocked map: obstacles + bodies (tails that will move are still treated as solid: safer)
+      for (let i = 0; i < N; i++) blocked[i] = OBSTACLE[i] || (occOwner[i] >= 0 ? 1 : 0);
+      // Boredom zones are treated as walls for path planning (unless we're already inside one — then we need a way out)
+      for (const b of bombs) {
+        if (!b.active || b.timer <= 0 || insideBomb(b, h.x, h.y)) continue;
+        const x0 = Math.max(0, Math.floor(b.x - b.r)), x1 = Math.min(COLS - 1, Math.ceil(b.x + b.r));
+        const y0 = Math.max(0, Math.floor(b.y - b.r)), y1 = Math.min(ROWS - 1, Math.ceil(b.y + b.r));
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (insideBomb(b, x, y)) blocked[y * COLS + x] = 1;
+      }
+      // invincible snakes can be passed through by everyone, and the AI can pass others while invincible
+      if (ai.invMs > 0) {
+        for (const s of snakes) if (s !== ai && s.state === 'alive') for (const b of s.body) blocked[b.y * COLS + b.x] = OBSTACLE[b.y * COLS + b.x];
+      }
+
+      // BFS from head for path distances + first step
+      bfsId++;
+      let qh = 0, qt = 0;
+      bfsStamp[hIdx] = bfsId;
+      for (let d = 0; d < 4; d++) {
+        if (d === OPP[ai.dir]) continue;
+        const n = stepIdx(h.x, h.y, d);
+        if (n < 0 || blocked[n] || bfsStamp[n] === bfsId) continue;
+        bfsStamp[n] = bfsId; bfsDist[n] = 1; bfsFirst[n] = d; queue[qt++] = n;
+      }
+      while (qh < qt) {
+        const c = queue[qh++];
+        const cx = ix(c), cy = iy(c);
+        for (let d = 0; d < 4; d++) {
+          const n = stepIdx(cx, cy, d);
+          if (n < 0 || blocked[n] || bfsStamp[n] === bfsId) continue;
+          bfsStamp[n] = bfsId; bfsDist[n] = bfsDist[c] + 1; bfsFirst[n] = bfsFirst[c]; queue[qt++] = n;
+        }
+      }
+      const reach = (i) => bfsStamp[i] === bfsId;
+
+      // Choose a goal
+      let goal = -1, goalU = -Infinity, hunting = false;
+      for (const sp of spores) {
+        if (!sp.active || sp.color !== ai.color) continue;
+        const i = sp.y * COLS + sp.x;
+        if (!reach(i)) continue;
+        const remaining = SPORE_LIFE_MS - sp.age;
+        if (remaining < bfsDist[i] * tickMs) continue; // will expire before we get there
+        const u = 100 - bfsDist[i] * 3;
+        if (u > goalU) { goalU = u; goal = i; }
+      }
+      if (powerAvailable && reach(CENTER_IDX)) {
+        const u = 125 - bfsDist[CENTER_IDX] * 2.4;
+        if (u > goalU) { goalU = u; goal = CENTER_IDX; }
+      }
+      // Aggression ramps up the longer a match lasts, so stalemates resolve.
+      const ramp = Math.floor(simTime / 25000);
+      const huntAdv = Math.max(1, diff.huntAdv - ramp);
+      const huntMin = Math.max(4, diff.huntMin - ramp);
+      let huntTarget = null;
+      if (len >= huntMin) {
+        for (const e of snakes) {
+          if (e === ai || e.state !== 'alive' || !e.body.length || e.invMs > 0) continue;
+          if (len < e.body.length + huntAdv) continue;
+          // Ramming any part of a shorter rival takes a life: aim for the closest reachable cell next to its body.
+          let bestCell = -1, bestD = 1e9;
+          for (let k = 0; k < e.body.length; k++) {
+            const b = e.body[k];
+            for (let d = 0; d < 4; d++) {
+              const n = stepIdx(b.x, b.y, d);
+              if (n < 0 || !reach(n)) continue;
+              if (bfsDist[n] < bestD) { bestD = bfsDist[n]; bestCell = n; }
+            }
+          }
+          if (bestCell < 0) continue;
+          // the fight costs us their length; prefer short, close victims
+          let u = 150 - bestD * 3 - e.body.length * 1.5 + ramp * 8;
+          if (e.isHuman) u -= diff.humanHuntPenalty;
+          if (u > goalU) { goalU = u; goal = bestCell; hunting = true; huntTarget = e; }
+        }
+      }
+      const desired = goal >= 0 ? bfsFirst[goal] : -1;
+
+      // Score each legal direction
+      const dodging = Math.random() < diff.dodge;
+      const myBit = 1 << ai.idx;
+      let best = -1, bestS = -Infinity, second = -1, secondS = -Infinity;
+      for (let d = 0; d < 4; d++) {
+        if (d === OPP[ai.dir]) continue;
+        const n = stepIdx(h.x, h.y, d);
+        let sc = 0;
+        if (n < 0) sc = -100000;
+        else if (OBSTACLE[n]) sc = -20000;
+        else {
+          const o = occOwner[n];
+          if (o === ai.idx) {
+            const tail = ai.body[len - 1];
+            const isTail = tail.y * COLS + tail.x === n && !(len > 1 && ai.body[len - 2].x === tail.x && ai.body[len - 2].y === tail.y);
+            if (!isTail) sc = -100000;
+          } else if (o >= 0) {
+            const e = snakes[o];
+            if (e.invMs > 0 || ai.invMs > 0) sc -= 60;
+            else if (len > e.body.length) sc += (hunting && e === huntTarget) || len >= e.body.length + huntAdv ? 900 : -150;
+            else sc -= 50000;
+          }
+          if (sc > -10000) {
+            if (d === desired) sc += 400;
+            const cap = Math.min(160, len * 2 + 14);
+            const area = floodArea(n, cap);
+            if (area < len + 3) sc -= 6000 - area * 20; else sc += Math.min(area, cap) * 1.5;
+            if (dodging && (shotDanger[n] & ~myBit)) sc -= 3000;
+            sc -= bombPenalty(ix(n), iy(n));
+            for (const e of snakes) {
+              if (e === ai || e.state !== 'alive' || !e.body.length || e.invMs > 0) continue;
+              if (e.body.length < len) continue;
+              const eh = e.body[0];
+              const dist = wrapDist(ix(n), iy(n), eh.x, eh.y);
+              if (dist <= 1) sc -= 900;
+              else if (dist <= 3 && len < e.body.length - 2) sc -= 120;
+            }
+            for (const sp of spores) {
+              if (!sp.active || sp.y * COLS + sp.x !== n) continue;
+              sc += sp.color === ai.color ? 220 : (len > 1 ? -700 : -60);
+            }
+            for (let k = 0; k < ai.recent.length; k++) if (ai.recent[k] === n) { sc -= 35; break; }
+            if (d === ai.dir) sc += 6;
+            const ny = iy(n);
+            if ((ny === 0 || ny === ROWS - 1) && !isGateColumn(ix(n))) sc -= 25;
+          }
+        }
+        sc += Math.random() * diff.noise;
+        if (sc > bestS) { second = best; secondS = bestS; best = d; bestS = sc; }
+        else if (sc > secondS) { second = d; secondS = sc; }
+      }
+      if (second >= 0 && secondS > -1000 && Math.random() < diff.mistake) best = second;
+      if (best >= 0) ai.dir = best;
+
+      aiMaybeShoot(ai, diff);
+    }
+
+    function floodArea(start, cap) {
+      fillId++;
+      let qh = 0, qt = 0;
+      queue[qt++] = start;
+      fillStamp[start] = fillId;
+      while (qh < qt && qt < cap) {
+        const c = queue[qh++];
+        const cx = ix(c), cy = iy(c);
+        for (let d = 0; d < 4; d++) {
+          const n = stepIdx(cx, cy, d);
+          if (n < 0 || blocked[n] || fillStamp[n] === fillId) continue;
+          fillStamp[n] = fillId;
+          queue[qt++] = n;
+        }
+      }
+      return qt;
+    }
+
+    function aiMaybeShoot(ai, diff) {
+      if (ai.body.length < diff.shootMinLen || ai.shotCd > 0) return;
+      const h = ai.body[0];
+      let x = h.x, y = h.y;
+      for (let k = 0; k < diff.shootRange; k++) {
+        const n = stepIdx(x, y, ai.dir);
+        if (n < 0 || OBSTACLE[n]) return;
+        x = ix(n); y = iy(n);
+        const o = occOwner[n];
+        if (o < 0 || o === ai.idx) continue;
+        const t = snakes[o];
+        if (t.state !== 'alive' || t.invMs > 0) return;
+        let chance = diff.shootChance;
+        if (t.isHuman) chance *= diff.humanShotFactor;
+        if (Math.random() < chance) fire(ai);
+        return;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // EFFECTS (pooled)
+    // ------------------------------------------------------------------
+    function spawnParticle(x, y, vx, vy, life, color, size) {
+      const p = particles[particleCursor];
+      particleCursor = (particleCursor + 1) % particles.length;
+      p.active = true; p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.life = life; p.max = life; p.color = color; p.size = size;
+    }
+    function burst(x, y, color, count, speed) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const v = speed * (0.4 + Math.random() * 0.8);
+        spawnParticle(x, y, Math.cos(a) * v, Math.sin(a) * v, 300 + Math.random() * 350, color, 0.1 + Math.random() * 0.14);
+      }
+    }
+    function sparkle(x, y, color, count) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const v = 1.5 + Math.random() * 2.5;
+        spawnParticle(x, y, Math.cos(a) * v, Math.sin(a) * v - 1.5, 450 + Math.random() * 300, color, 0.08 + Math.random() * 0.1);
+      }
+    }
+    function puff(x, y, color, count) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        spawnParticle(x, y, Math.cos(a) * 1.2, Math.sin(a) * 1.2 - 0.6, 380 + Math.random() * 200, color, 0.12 + Math.random() * 0.1);
+      }
+    }
+    function bump(x, y) {
+      for (let i = 0; i < 6; i++) {
+        const a = Math.random() * Math.PI * 2;
+        spawnParticle(x, y, Math.cos(a) * 2.2, Math.sin(a) * 2.2, 240, '#d7b98a', 0.09);
+      }
+    }
+    function wallFlash(x, y, d) { burst(x + DX[d] * 0.5, y + DY[d] * 0.5, '#ff7a5c', 10, 5); }
+    function ring(x, y, color, r0, r1, life, w) {
+      for (const r of rings) {
+        if (r.active) continue;
+        r.active = true; r.x = x; r.y = y; r.r0 = r0; r.r1 = r1; r.life = life; r.max = life; r.color = color; r.w = w;
+        return;
+      }
+    }
+    function floatText(x, y, text, color) {
+      for (const f of floats) {
+        if (f.active) continue;
+        f.active = true; f.x = x; f.y = y; f.text = text; f.color = color; f.life = 800; f.max = 800;
+        return;
+      }
+    }
+    function updateEffects(dt) {
+      const s = dt / 1000;
+      for (const p of particles) {
+        if (!p.active) continue;
+        p.life -= dt;
+        if (p.life <= 0) { p.active = false; continue; }
+        p.x += p.vx * s; p.y += p.vy * s;
+        p.vx *= 0.92; p.vy *= 0.92;
+      }
+      for (const r of rings) { if (r.active) { r.life -= dt; if (r.life <= 0) r.active = false; } }
+      for (const f of floats) { if (f.active) { f.life -= dt; f.y -= s * 1.2; if (f.life <= 0) f.active = false; } }
+    }
+
+    // ------------------------------------------------------------------
+    // RENDERING
+    // ------------------------------------------------------------------
+    function buildSprites() {
+      const px = Math.max(8, Math.round(cs * dpr));
+      const out = { seg: {}, head: {}, spore: {}, power: null, glow: null, gold: null };
+      const looks = [[0, -1], [1, 0.2], [0, 1], [-1, 0.2]];
+      for (const c of COLORS) {
+        out.seg[c] = [segmentSprite(px, PAL[c], false), segmentSprite(px, PAL[c], true)];
+        out.head[c] = looks.map(([lx, ly]) => mushroomSprite(px * 1.75, PAL[c], lx, ly, true));
+        out.spore[c] = sporeSprite(px, PAL[c]);
+      }
+      out.power = mushroomSprite(px * 1.7, GOLD, 0, 0.3, false);
+      out.glow = glowSprite(px * 4, 'rgba(255,214,90,0.55)');
+      out.shield = glowSprite(px * 3, 'rgba(255,255,255,0.35)');
+      return out;
+    }
+
+    function seeded(seed) {
+      let s = seed >>> 0;
+      return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+    }
+
+    function buildBackground() {
+      const W = Math.round(COLS * cs * dpr), H = Math.round(ROWS * cs * dpr);
+      const c = makeCanvas(W, H);
+      const g = c.getContext('2d');
+      const u = cs * dpr;
+      // dirt floor: dark earthy base, lighter toward the middle
+      const grad = g.createRadialGradient(W / 2, H / 2, u * 2, W / 2, H / 2, W * 0.65);
+      grad.addColorStop(0, '#4a3627');
+      grad.addColorStop(1, '#2c1e15');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, W, H);
+      const rnd = seeded(7);
+      // soft, irregular soil patches (lighter clay / darker damp earth)
+      for (let i = 0; i < 90; i++) {
+        const light = rnd() < 0.5;
+        g.fillStyle = light ? `rgba(150,110,70,${0.05 + rnd() * 0.05})` : `rgba(20,12,6,${0.08 + rnd() * 0.08})`;
+        g.beginPath();
+        g.ellipse(rnd() * W, rnd() * H, u * (0.8 + rnd() * 2.6), u * (0.5 + rnd() * 1.6), rnd() * Math.PI, 0, Math.PI * 2);
+        g.fill();
+      }
+      // grain: tiny speckles
+      const grains = COLS * ROWS * 1.4;
+      for (let i = 0; i < grains; i++) {
+        const light = rnd() < 0.55;
+        g.fillStyle = light ? `rgba(215,180,135,${0.10 + rnd() * 0.16})` : `rgba(15,8,4,${0.18 + rnd() * 0.2})`;
+        const sz = u * (0.03 + rnd() * 0.06);
+        g.fillRect(rnd() * W, rnd() * H, sz, sz);
+      }
+      // occasional pebbles
+      for (let i = 0; i < 26; i++) {
+        const x = rnd() * W, y = rnd() * H, rx = u * (0.1 + rnd() * 0.14);
+        g.fillStyle = 'rgba(120,104,88,0.55)';
+        g.beginPath(); g.ellipse(x, y, rx, rx * 0.75, rnd() * Math.PI, 0, Math.PI * 2); g.fill();
+        g.fillStyle = 'rgba(230,215,190,0.25)';
+        g.beginPath(); g.arc(x - rx * 0.3, y - rx * 0.3, rx * 0.35, 0, Math.PI * 2); g.fill();
+      }
+      // grid (very faint, keeps the snake movement readable)
+      g.strokeStyle = 'rgba(0,0,0,0.09)';
+      g.lineWidth = 1;
+      g.beginPath();
+      for (let x = 1; x < COLS; x++) { g.moveTo(Math.round(x * u) + 0.5, 0); g.lineTo(Math.round(x * u) + 0.5, H); }
+      for (let y = 1; y < ROWS; y++) { g.moveTo(0, Math.round(y * u) + 0.5); g.lineTo(W, Math.round(y * u) + 0.5); }
+      g.stroke();
+
+      // central pedestal
+      g.fillStyle = 'rgba(255,210,90,0.05)';
+      g.beginPath();
+      g.arc((CX + 0.5) * u, (CY + 0.5) * u, u * 4.2, 0, Math.PI * 2);
+      g.fill();
+
+      // ring obstacle tiles
+      for (let y = 0; y < ROWS; y++) {
+        for (let x = 0; x < COLS; x++) {
+          if (!OBSTACLE[y * COLS + x]) continue;
+          const px = x * u, py = y * u;
+          g.fillStyle = '#4b4b52';
+          roundRectPath(g, px + u * 0.02, py + u * 0.02, u * 0.96, u * 0.96, u * 0.28);
+          g.fill();
+          g.fillStyle = '#7a7882';
+          roundRectPath(g, px + u * 0.12, py + u * 0.1, u * 0.76, u * 0.6, u * 0.22);
+          g.fill();
+          g.fillStyle = 'rgba(255,240,210,0.12)';
+          g.beginPath();
+          g.arc(px + u * 0.35, py + u * 0.32, u * 0.1, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+      // opening markers (small chevrons pointing inward)
+      g.fillStyle = 'rgba(255,214,90,0.35)';
+      for (const [gx, gy] of GAP_POINTS) {
+        g.beginPath();
+        g.arc((gx + 0.5) * u, (gy + 0.5) * u, u * 0.12, 0, Math.PI * 2);
+        g.fill();
+      }
+
+      // top/bottom walls (danger) and gates (wrap)
+      const wallH = Math.max(3, u * 0.16);
+      for (const top of [true, false]) {
+        const y = top ? 0 : H - wallH;
+        g.fillStyle = '#d9584a';
+        g.fillRect(0, y, W, wallH);
+        const gx = (CX - GATE_HALF) * u, gw = (GATE_HALF * 2 + 1) * u;
+        g.clearRect(gx, y, gw, wallH);
+        g.fillStyle = grad;
+        g.fillRect(gx, y, gw, wallH);
+        const pg = g.createLinearGradient(0, top ? 0 : H, 0, top ? u * 1.3 : H - u * 1.3);
+        pg.addColorStop(0, 'rgba(176,124,255,0.75)');
+        pg.addColorStop(1, 'rgba(176,124,255,0)');
+        g.fillStyle = pg;
+        g.fillRect(gx, top ? 0 : H - u * 1.3, gw, u * 1.3);
+      }
+      // left/right wrap edges: dashed glow + chevrons
+      g.strokeStyle = 'rgba(120,220,255,0.35)';
+      g.lineWidth = Math.max(2, u * 0.08);
+      g.setLineDash([u * 0.5, u * 0.5]);
+      g.beginPath();
+      g.moveTo(g.lineWidth / 2, 0); g.lineTo(g.lineWidth / 2, H);
+      g.moveTo(W - g.lineWidth / 2, 0); g.lineTo(W - g.lineWidth / 2, H);
+      g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = 'rgba(120,220,255,0.28)';
+      for (const yy of [6.5, 13.5, 20.5]) {
+        for (const left of [true, false]) {
+          // small arrow pointing out of the arena (you come back on the other side)
+          const tip = left ? u * 0.12 : W - u * 0.12;
+          const back = left ? u * 0.42 : W - u * 0.42;
+          g.beginPath();
+          g.moveTo(back, yy * u - u * 0.3);
+          g.lineTo(tip, yy * u);
+          g.lineTo(back, yy * u + u * 0.3);
+          g.closePath();
+          g.fill();
+        }
+      }
+      return c;
+    }
+
+    function layout() {
+      if (destroyed) return;
+      const W = root.clientWidth, H = root.clientHeight;
+      if (!W || !H) return;
+      const portrait = H > W * 1.05;
+      root.classList.toggle('ag-touchmode', touchMode);
+      root.classList.toggle('ag-portrait', portrait);
+      root.classList.toggle('ag-landscape', !portrait);
+      if (root.classList.contains('ag-narrow') !== (W < 640)) { root.classList.toggle('ag-narrow', W < 640); for (const sn of snakes) if (sn.hud) sn.hud.key = ''; updateHud(); }
+
+      const hud = Math.round(Math.max(42, Math.min(64, Math.min(W, H * 1.4) * 0.07)));
+      root.style.setProperty('--ag-hud', hud + 'px');
+      let side = 0, ctrl = 0, pad = 160;
+      if (touchMode) {
+        if (portrait) {
+          ctrl = Math.round(Math.min(H * 0.36, 300));
+          pad = Math.round(Math.min(ctrl * 0.86, W * 0.46, 220));
+        } else {
+          pad = Math.round(Math.min(H * 0.46, 190, W * 0.2));
+          side = Math.round(pad + 12);
+        }
+      }
+      root.style.setProperty('--ag-side', side + 'px');
+      root.style.setProperty('--ag-ctrl', ctrl + 'px');
+      root.style.setProperty('--ag-pad', pad + 'px');
+
+      const sw = stage.clientWidth - side * 2 - 12;
+      const sh = stage.clientHeight - 12;
+      const newCs = Math.max(4, Math.min(sw / COLS, sh / ROWS));
+      const newDpr = Math.min(3, global.devicePixelRatio || 1);
+      // snap cell size so the device-pixel grid stays crisp
+      const snapped = Math.max(4, Math.floor(newCs * newDpr) / newDpr);
+      if (snapped !== cs || newDpr !== dpr || !bg) {
+        cs = snapped;
+        dpr = newDpr;
+        canvas.style.width = COLS * cs + 'px';
+        canvas.style.height = ROWS * cs + 'px';
+        canvas.width = Math.round(COLS * cs * dpr);
+        canvas.height = Math.round(ROWS * cs * dpr);
+        bg = buildBackground();
+        sprites = buildSprites();
+      }
+    }
+
+    // interpolated segment position
+    function computePositions(s, alpha) {
+      const b = s.body, f = s.from;
+      for (let i = 0; i < b.length; i++) {
+        const cur = b[i];
+        const prev = f.length ? f[Math.min(i, f.length - 1)] : cur;
+        let dx = cur.x - prev.x, dy = cur.y - prev.y;
+        if (dx > 1) dx -= COLS; else if (dx < -1) dx += COLS;
+        if (dy > 1) dy -= ROWS; else if (dy < -1) dy += ROWS;
+        if (Math.abs(dx) > 1 || Math.abs(dy) > 1) { dx = 0; dy = 0; }
+        let x = prev.x + dx * alpha, y = prev.y + dy * alpha;
+        if (dx === 0 && dy === 0) { x = cur.x; y = cur.y; }
+        if (x < -0.5) x += COLS; else if (x > COLS - 0.5) x -= COLS;
+        if (y < -0.5) y += ROWS; else if (y > ROWS - 0.5) y -= ROWS;
+        s.px[i] = x; s.py[i] = y;
+      }
+    }
+
+    function drawSnake(s, alpha, now) {
+      if (s.state !== 'alive' || !s.body.length) return;
+      const len = s.body.length;
+      computePositions(s, state === 'playing' ? alpha : 1);
+      const u = cs;
+      ctx.save();
+      if (s.invMs > 0) ctx.globalAlpha = 0.5 + 0.35 * Math.sin(now / 55);
+
+      // connector "spine"
+      ctx.strokeStyle = s.pal.dark;
+      ctx.lineWidth = u * 0.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < len; i++) {
+        const x = (s.px[i] + 0.5) * u, y = (s.py[i] + 0.5) * u;
+        if (i === 0) ctx.moveTo(x, y);
+        else {
+          const jump = Math.abs(s.px[i] - s.px[i - 1]) > 1.5 || Math.abs(s.py[i] - s.py[i - 1]) > 1.5;
+          if (jump) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+      }
+      ctx.stroke();
+
+      // body segments tail -> neck
+      const segs = sprites.seg[s.color];
+      for (let i = len - 1; i >= 1; i--) {
+        const taper = 0.95 - 0.3 * (i / Math.max(len, 8));
+        const sz = u * taper;
+        ctx.drawImage(segs[i & 1], (s.px[i] + 0.5) * u - sz / 2, (s.py[i] + 0.5) * u - sz / 2, sz, sz);
+      }
+
+      // head
+      const head = sprites.head[s.color][s.dir];
+      const hs = u * 1.75 * 1.1;
+      const bob = Math.sin(now / 120 + s.idx) * u * 0.03;
+      const hx = (s.px[0] + 0.5) * u, hy = (s.py[0] + 0.5) * u - u * 0.18 + bob;
+      ctx.drawImage(head, hx - hs / 2, hy - hs / 2, hs, hs);
+
+      if (s.flashMs > 0) {
+        ctx.globalAlpha = Math.min(1, s.flashMs / 200) * 0.7;
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = '#fff';
+        for (let i = 0; i < len; i++) {
+          ctx.beginPath();
+          ctx.arc((s.px[i] + 0.5) * u, (s.py[i] + 0.5) * u, u * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      ctx.restore();
+
+      // spawn shield
+      if (s.invMs > 0) {
+        const r = u * (1.3 + 0.1 * Math.sin(now / 90));
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, s.invMs / 400);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(1.5, u * 0.09);
+        ctx.setLineDash([u * 0.35, u * 0.25]);
+        ctx.lineDashOffset = -now / 30;
+        ctx.beginPath();
+        ctx.arc(hx, hy + u * 0.15, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // length badge
+      const fs = Math.max(9, u * 0.62);
+      ctx.font = `900 ${fs}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = Math.max(2, fs * 0.22);
+      ctx.strokeStyle = 'rgba(0,0,0,.75)';
+      const by = hy - u * 1.15;
+      ctx.strokeText(String(len), hx, by);
+      ctx.fillStyle = s.isHuman ? '#fff' : s.pal.light;
+      ctx.fillText(String(len), hx, by);
+      if (s.isHuman) {
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.moveTo(hx - u * 0.22, by - fs * 0.95);
+        ctx.lineTo(hx + u * 0.22, by - fs * 0.95);
+        ctx.lineTo(hx, by - fs * 0.6);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    function drawBombs(now) {
+      const u = cs;
+      for (const b of bombs) {
+        if (!b.active) continue;
+        const x = (b.x + 0.5) * u, y = (b.y + 0.5) * u, R = b.r * u;
+        ctx.save();
+        if (b.timer > 0) {
+          const t = 1 - b.timer / b.total;                    // 0 -> 1 as detonation approaches
+          const pulse = 0.5 + 0.5 * Math.sin((b.total - b.timer) / (260 - 190 * t)); // pulses faster near the end
+          // storm body
+          const g = ctx.createRadialGradient(x, y, R * 0.1, x, y, R);
+          g.addColorStop(0, `rgba(70,76,96,${0.28 + 0.2 * t})`);
+          g.addColorStop(0.85, `rgba(52,56,74,${0.42 + 0.25 * t + 0.08 * pulse})`);
+          g.addColorStop(1, `rgba(150,160,190,${0.45 + 0.3 * t})`);
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
+          // closing inner ring shows remaining time
+          ctx.strokeStyle = `rgba(220,226,240,${0.25 + 0.3 * t})`;
+          ctx.lineWidth = Math.max(1, u * 0.08);
+          ctx.beginPath(); ctx.arc(x, y, Math.max(u * 0.4, R * (1 - t)), 0, Math.PI * 2); ctx.stroke();
+          // danger outline: grey -> red, rotating dashes
+          const red = Math.round(200 + 55 * t), gb = Math.round(210 - 150 * t);
+          ctx.strokeStyle = `rgba(${red},${gb},${gb},${0.75 + 0.25 * pulse})`;
+          ctx.lineWidth = Math.max(2, u * (0.12 + 0.1 * t + 0.05 * pulse));
+          ctx.setLineDash([u * 0.6, u * 0.35]);
+          ctx.lineDashOffset = -(b.total - b.timer) / 40;
+          ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.stroke();
+          ctx.setLineDash([]);
+          // countdown
+          const secs = Math.ceil(b.timer / 1000);
+          const fs = Math.max(14, Math.min(R * 0.9, u * 2.4)) * (1 + 0.12 * pulse * t);
+          ctx.font = `900 ${fs}px system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.lineWidth = fs * 0.14;
+          ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+          ctx.strokeText(String(secs), x, y + fs * 0.04);
+          ctx.fillStyle = t > 0.66 ? '#ff6b5c' : '#ffffff';
+          ctx.fillText(String(secs), x, y + fs * 0.04);
+        } else {
+          // blast flash
+          const k = Math.max(0, b.blastMs / ROUND_TUNING.bomb.detonationMs);
+          const g = ctx.createRadialGradient(x, y, 0, x, y, R * (1.05 + 0.15 * (1 - k)));
+          g.addColorStop(0, `rgba(255,250,230,${0.9 * k})`);
+          g.addColorStop(0.6, `rgba(255,170,90,${0.6 * k})`);
+          g.addColorStop(1, 'rgba(120,120,150,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(x, y, R * 1.2, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    function render(now, alpha) {
+      if (!bg || !sprites) return;
+      const u = cs;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      let ox = 0, oy = 0;
+      if (shakeMs > 0) { const m = (shakeMs / 380) * u * 0.25; ox = (Math.random() - 0.5) * m; oy = (Math.random() - 0.5) * m; }
+      ctx.clearRect(0, 0, COLS * u, ROWS * u);
+      ctx.translate(ox, oy);
+      ctx.drawImage(bg, 0, 0, COLS * u, ROWS * u);
+
+      // central power-up
+      const pcx = (CX + 0.5) * u, pcy = (CY + 0.5) * u;
+      if (powerAvailable) {
+        const pulse = 1 + 0.12 * Math.sin(now / 260);
+        const gs = u * 4 * pulse;
+        ctx.drawImage(sprites.glow, pcx - gs / 2, pcy - gs / 2, gs, gs);
+        const ps = u * 1.7 * 1.1;
+        const bob = Math.sin(now / 300) * u * 0.08;
+        ctx.drawImage(sprites.power, pcx - ps / 2, pcy - ps / 2 - u * 0.15 + bob, ps, ps);
+        if (state === 'playing' && Math.random() < 0.08) sparkle(CX + (Math.random() - 0.5) * 1.6, CY + (Math.random() - 0.5) * 1.2, GOLD.light, 1);
+      } else if (state === 'playing' || state === 'paused') {
+        const p = 1 - powerTimer / POWER_RESPAWN_MS;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,214,90,0.18)';
+        ctx.lineWidth = u * 0.16;
+        ctx.beginPath(); ctx.arc(pcx, pcy, u * 0.9, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,214,90,0.7)';
+        ctx.beginPath(); ctx.arc(pcx, pcy, u * 0.9, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,230,160,0.85)';
+        ctx.font = `800 ${Math.max(9, u * 0.6)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(Math.ceil(powerTimer / 1000)), pcx, pcy + 1);
+        ctx.restore();
+      }
+
+      // spores
+      for (const sp of spores) {
+        if (!sp.active) continue;
+        const remaining = SPORE_LIFE_MS - sp.age;
+        if (remaining < 3000 && Math.floor(now / 140) % 2 === 0) continue;
+        const sc = 1 + 0.12 * Math.sin(now / 200 + sp.phase);
+        const grow = Math.min(1, sp.age / 250);
+        const sz = u * 1.15 * sc * grow;
+        ctx.drawImage(sprites.spore[sp.color], (sp.x + 0.5) * u - sz / 2, (sp.y + 0.5) * u - sz / 2, sz, sz);
+      }
+
+      drawBombs(now);
+
+      // respawn markers
+      for (const s of snakes) {
+        if (s.state !== 'respawn') continue;
+        const x = (s.spawn.x + 0.5) * u, y = (s.spawn.y + 0.5) * u;
+        const p = 1 - s.respawnMs / RESPAWN_DELAY_MS;
+        ctx.save();
+        ctx.globalAlpha = 0.85;
+        ctx.strokeStyle = s.pal.main;
+        ctx.lineWidth = u * 0.14;
+        ctx.beginPath(); ctx.arc(x, y, u * 0.9, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = 0.35 + 0.3 * p;
+        const hs = u * 1.4;
+        ctx.drawImage(sprites.head[s.color][s.spawn.dir], x - hs / 2, y - hs / 2, hs, hs);
+        ctx.restore();
+      }
+
+      // snakes (human last so it's on top)
+      for (const s of snakes) if (!s.isHuman) drawSnake(s, alpha, now);
+      const h = humanSnake();
+      if (h) drawSnake(h, alpha, now);
+
+      // shots
+      for (const sh of shots) {
+        if (!sh.active) continue;
+        const pal = sh.owner.pal;
+        const x = (sh.x + DX[sh.dir] * sh.sub + 0.5) * u;
+        const y = (sh.y + DY[sh.dir] * sh.sub + 0.5) * u;
+        const tx = -DX[sh.dir] * u * 1.3, ty = -DY[sh.dir] * u * 1.3;
+        const g = ctx.createLinearGradient(x, y, x + tx, y + ty);
+        g.addColorStop(0, pal.light);
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.strokeStyle = g;
+        ctx.lineWidth = u * 0.42;
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + tx, y + ty); ctx.stroke();
+        ctx.fillStyle = pal.main;
+        ctx.beginPath(); ctx.arc(x, y, u * 0.36, 0, Math.PI * 2); ctx.fill();
+        ctx.lineWidth = Math.max(1, u * 0.07);
+        ctx.strokeStyle = OUTLINE;
+        ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(x, y, u * 0.15, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // rings
+      for (const r of rings) {
+        if (!r.active) continue;
+        const t = 1 - r.life / r.max;
+        ctx.globalAlpha = 1 - t;
+        ctx.strokeStyle = r.color;
+        ctx.lineWidth = Math.max(1, r.w * u * (1 - t * 0.6));
+        ctx.beginPath();
+        ctx.arc((r.x + 0.5) * u, (r.y + 0.5) * u, (r.r0 + (r.r1 - r.r0) * t) * u, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // particles
+      for (const p of particles) {
+        if (!p.active) continue;
+        ctx.globalAlpha = Math.max(0, p.life / p.max);
+        ctx.fillStyle = p.color;
+        const sz = p.size * u;
+        ctx.fillRect((p.x + 0.5) * u - sz / 2, (p.y + 0.5) * u - sz / 2, sz, sz);
+      }
+      ctx.globalAlpha = 1;
+      // floating numbers
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const f of floats) {
+        if (!f.active) continue;
+        const fs = Math.max(11, u * 0.8);
+        ctx.font = `900 ${fs}px system-ui, sans-serif`;
+        ctx.globalAlpha = Math.min(1, f.life / 300);
+        ctx.lineWidth = Math.max(2, fs * 0.2);
+        ctx.strokeStyle = 'rgba(0,0,0,.8)';
+        ctx.strokeText(f.text, (f.x + 0.5) * u, (f.y + 0.5) * u);
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, (f.x + 0.5) * u, (f.y + 0.5) * u);
+      }
+      ctx.globalAlpha = 1;
+
+      // countdown / GO
+      if (state === 'countdown' || goFlashMs > 0) {
+        const W = COLS * u, H = ROWS * u;
+        let text, t;
+        if (state === 'countdown') {
+          const n = Math.ceil(countdownMs / 1000);
+          text = String(Math.max(1, n));
+          t = 1 - (countdownMs - (n - 1) * 1000) / 1000;
+        } else { text = 'GO!'; t = 1 - goFlashMs / 700; }
+        const scale = 1.25 - 0.25 * Math.min(1, t * 3);
+        const fs = Math.min(W, H) * 0.28 * scale;
+        ctx.save();
+        ctx.globalAlpha = state === 'countdown' ? 1 : Math.max(0, 1 - t);
+        if (state === 'countdown') {
+          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          ctx.fillRect(0, 0, W, H);
+          const hm = humanSnake();
+          if (hm && hm.body.length) {
+            const hx = (hm.body[0].x + 0.5) * u, hy = (hm.body[0].y + 0.5) * u;
+            ctx.strokeStyle = hm.pal.main;
+            ctx.lineWidth = u * 0.15;
+            ctx.beginPath(); ctx.arc(hx, hy, u * (1.6 + 0.3 * Math.sin(now / 120)), 0, Math.PI * 2); ctx.stroke();
+            ctx.font = `900 ${Math.max(11, u * 0.75)}px system-ui, sans-serif`;
+            ctx.fillStyle = '#fff';
+            ctx.textAlign = 'center';
+            ctx.fillText('YOU', hx, hy + u * 2.6);
+          }
+        }
+        ctx.font = `900 ${fs}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = fs * 0.08;
+        ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+        ctx.strokeText(text, W / 2, H / 2);
+        ctx.fillStyle = text === 'GO!' ? '#ffd23f' : '#ffffff';
+        ctx.fillText(text, W / 2, H / 2);
+        ctx.restore();
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // MAIN LOOP (fixed timestep simulation, interpolated rendering)
+    // ------------------------------------------------------------------
+    let rafId = 0, lastTime = 0, acc = 0;
+    function frame(now) {
+      if (destroyed) return;
+      rafId = global.requestAnimationFrame(frame);
+      if (!lastTime) lastTime = now;
+      let dt = now - lastTime;
+      lastTime = now;
+      if (dt > 250) dt = 250; // tab was idle — don't fast-forward
+      acc += dt * (watching && state === 'playing' ? 2 : 1);
+      let steps = 0;
+      while (acc >= STEP_MS && steps < 30) { step(STEP_MS); acc -= STEP_MS; steps++; }
+      render(now, Math.min(1, tickAcc / tickMs));
+    }
+
+    // ------------------------------------------------------------------
+    // INPUT
+    // ------------------------------------------------------------------
+    const KEY_DIR = { ArrowUp: 0, KeyW: 0, ArrowRight: 1, KeyD: 1, ArrowDown: 2, KeyS: 2, ArrowLeft: 3, KeyA: 3 };
+
+    function onKeyDown(e) {
+      if (!engaged) return;
+      const code = e.code;
+      const k = e.key;
+      const inGame = state === 'playing' || state === 'countdown';
+      if (code in KEY_DIR && (inGame || code.startsWith('Arrow'))) {
+        if (inGame) { e.preventDefault(); queueTurn(KEY_DIR[code]); }
+        else if (pickerVisible()) { e.preventDefault(); const d = KEY_DIR[code]; setStartRound(startRound + (d === 0 || d === 1 ? 1 : -1)); }
+        return;
+      }
+      if (pickerVisible() && (k === '+' || k === '=' || k === '-' || k === '_')) { e.preventDefault(); setStartRound(startRound + (k === '+' || k === '=' ? 1 : -1)); return; }
+      if (code === 'Space' || code === 'KeyJ') {
+        e.preventDefault();
+        if (state === 'playing') { if (!e.repeat) fire(humanSnake()); }
+        else if (!e.repeat) confirmKey();
+        return;
+      }
+      if (code === 'Enter' || code === 'NumpadEnter') { e.preventDefault(); if (!e.repeat) confirmKey(); return; }
+      if (code === 'KeyZ' || code === 'KeyP' || code === 'Escape') {
+        if (state === 'paused') { e.preventDefault(); resume(); }
+        else if (inGame) { e.preventDefault(); pause(); }
+        return;
+      }
+      if (state === 'select' && k >= '1' && k <= '4') { chooseColor(COLORS[+k - 1]); return; }
+      if (screen === 'out' && code === 'KeyW') { action('watch'); }
+    }
+
+    function confirmKey() {
+      if (state === 'ready') action('start');
+      else if (state === 'paused') resume();
+      else if (state === 'over') action(humanWon() ? 'next' : 'newgame');
+      else if (screen === 'out') action('newgame');
+    }
+
+    function onPointerDownDoc(e) {
+      const inside = root.contains(e.target);
+      if (!inside && engaged && !opts.standalone) {
+        engaged = false;
+        if (state === 'playing' || state === 'countdown') pause();
+      } else if (inside) {
+        engaged = true;
+      }
+    }
+
+    function enableTouch() {
+      if (touchMode) return;
+      touchMode = true;
+      layout();
+      if (screen) showScreen(screen);
+    }
+
+    // D-pad: direction from thumb position relative to pad center (slide to change)
+    let dpadPointer = null, dpadDir = -1;
+    function dpadUpdate(e) {
+      const r = dpad.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width / 2);
+      const dy = e.clientY - (r.top + r.height / 2);
+      if (Math.hypot(dx, dy) < r.width * 0.12) return;
+      const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
+      if (d !== dpadDir) {
+        dpadDir = d;
+        dpadArrows.forEach((el, i) => el.classList.toggle('ag-on', i === d));
+        queueTurn(d);
+      }
+    }
+    function dpadDown(e) {
+      e.preventDefault();
+      dpadPointer = e.pointerId;
+      try { dpad.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+      dpadDir = -1;
+      dpadUpdate(e);
+    }
+    function dpadMove(e) { if (e.pointerId === dpadPointer) { e.preventDefault(); dpadUpdate(e); } }
+    function dpadUp(e) {
+      if (e.pointerId !== dpadPointer) return;
+      dpadPointer = null; dpadDir = -1;
+      dpadArrows.forEach((el) => el.classList.remove('ag-on'));
+    }
+    function fireDown(e) {
+      e.preventDefault();
+      fireBtn.classList.add('ag-on');
+      if (state === 'playing') fire(humanSnake());
+    }
+    function fireUp() { fireBtn.classList.remove('ag-on'); }
+
+    // swipe on arena
+    let swipe = null;
+    function stageDown(e) {
+      if (e.pointerType === 'mouse') return;
+      swipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    }
+    function stageMove(e) {
+      if (!swipe || e.pointerId !== swipe.id) return;
+      const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+      if (Math.hypot(dx, dy) < 22) return;
+      queueTurn(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0));
+      swipe.x = e.clientX; swipe.y = e.clientY;
+    }
+    function stageUp() { swipe = null; }
+
+    function onVisibility() { if (document.hidden) pause(); }
+    function onBlur() { if (engaged) pause(); }
+    function preventGesture(e) { e.preventDefault(); }
+    function onTouchStart(e) { enableTouch(); if (e.touches && e.touches.length > 1) e.preventDefault(); }
+    function onContextMenu(e) { e.preventDefault(); }
+
+    overlay.addEventListener('click', onOverlayClick);
+    overlay.addEventListener('pointerdown', onStepDown);
+    overlay.addEventListener('pointerup', stopHold);
+    overlay.addEventListener('pointercancel', stopHold);
+    overlay.addEventListener('pointerleave', stopHold);
+    overlay.addEventListener('mousedown', (e) => e.preventDefault()); // keep keyboard focus on the game
+    pauseBtn.addEventListener('click', () => (state === 'paused' ? resume() : pause()));
+    pauseBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    dpad.addEventListener('pointerdown', dpadDown);
+    dpad.addEventListener('pointermove', dpadMove);
+    dpad.addEventListener('pointerup', dpadUp);
+    dpad.addEventListener('pointercancel', dpadUp);
+    fireBtn.addEventListener('pointerdown', fireDown);
+    fireBtn.addEventListener('pointerup', fireUp);
+    fireBtn.addEventListener('pointercancel', fireUp);
+    fireBtn.addEventListener('pointerleave', fireUp);
+    stage.addEventListener('pointerdown', stageDown);
+    stage.addEventListener('pointermove', stageMove);
+    stage.addEventListener('pointerup', stageUp);
+    stage.addEventListener('pointercancel', stageUp);
+    root.addEventListener('touchstart', onTouchStart, { passive: false });
+    root.addEventListener('touchmove', preventGesture, { passive: false });
+    root.addEventListener('gesturestart', preventGesture);
+    root.addEventListener('contextmenu', onContextMenu);
+    global.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDownDoc, true);
+    document.addEventListener('visibilitychange', onVisibility);
+    global.addEventListener('blur', onBlur);
+
+    let ro = null;
+    if (global.ResizeObserver) { ro = new ResizeObserver(() => layout()); ro.observe(root); }
+    global.addEventListener('resize', layout);
+    global.addEventListener('orientationchange', layout);
+
+    // ------------------------------------------------------------------
+    // BOOT
+    // ------------------------------------------------------------------
+    if (!touchMode && global.matchMedia && global.matchMedia('(hover: none) and (pointer: coarse)').matches) touchMode = true;
+    buildHud();
+    resetMatchVisuals();
+    layout();
+    updateHud();
+    showScreen('select');
+    rafId = global.requestAnimationFrame(frame);
+
+    const instance = {
+      root,
+      destroy() {
+        destroyed = true;
+        stopHold();
+        global.cancelAnimationFrame(rafId);
+        global.removeEventListener('keydown', onKeyDown);
+        document.removeEventListener('pointerdown', onPointerDownDoc, true);
+        document.removeEventListener('visibilitychange', onVisibility);
+        global.removeEventListener('blur', onBlur);
+        global.removeEventListener('resize', layout);
+        global.removeEventListener('orientationchange', layout);
+        if (ro) ro.disconnect();
+        root.remove();
+      }
+    };
+
+    // Test hooks (only when explicitly requested)
+    if (opts.debug) {
+      instance.debug = {
+        get state() { return state; }, get screen() { return screen; }, get round() { return roundNumber; },
+        snakes, spores, shots, OBSTACLE, COLS, ROWS, CX, CY, CONST: { START_LEN, START_LIVES, SHOT_DAMAGE, POWER_GROWTH, POWER_RESPAWN_MS, INVINCIBLE_MS, RESPAWN_DELAY_MS },
+        get tickMs() { return tickMs; }, get settings() { return settings; }, roundSettings, ROUND_TUNING, BOMB_MAX_RADIUS, bombs,
+        spawnBomb, clearBombs, get bombTimer() { return bombTimer; }, set bombTimer(v) { bombTimer = v; },
+        get powerAvailable() { return powerAvailable; }, get winner() { return winner; },
+        chooseColor, startMatch, action, fire, queueTurn, pause, resume, stepIdx, spawnSpore,
+        setAutopilot(v) { autopilot = !!v; },
+        deathStats,
+        setNoAI(v) { for (const s of snakes) s.noAI = !!v; },
+        setRound(v) { roundNumber = v; applyRound(); },
+        get startRound() { return startRound; }, setStartRound,
+        skipCountdown() { if (state === 'countdown') { countdownMs = 0; step(STEP_MS); } },
+        advance(ms) { let t = 0; while (t < ms) { step(STEP_MS); t += STEP_MS; } },
+        tick() { gameTick(); },
+        rebuildOcc, clearSpores() { for (const sp of spores) sp.active = false; },
+        placeSpore(x, y, color) { const sp = spores.find((p) => !p.active); sp.active = true; sp.x = x; sp.y = y; sp.color = color; sp.age = 0; },
+        setBody(s, cells, dir) { s.body.length = 0; for (const c of cells) s.body.push({ x: c[0], y: c[1] }); s.dir = dir; s.state = 'alive'; s.queue.length = 0; syncFrom(s); rebuildOcc(); },
+        freeze(s) { s.state = 'respawn'; s.respawnMs = 1e12; s.body.length = 0; rebuildOcc(); },
+        setLives(s, n) { s.lives = n; },
+        enableTouch, layout
+      };
+    }
+    return instance;
+  }
+
+  // ====================================================================
+  // PUBLIC API
+  // ====================================================================
+  const api = {
+    mount(target, options) {
+      const el = typeof target === 'string' ? document.querySelector(target) : target;
+      if (!el) throw new Error('ArenaGame.mount: container not found');
+      if (el.__arenaGame) return el.__arenaGame;
+      // Give an unsized container a sensible responsive height.
+      if (!options || !options.standalone) {
+        if (el.clientHeight < 200) {
+          el.style.width = el.style.width || '100%';
+          el.style.aspectRatio = el.style.aspectRatio || '41 / 32';
+          el.style.maxHeight = el.style.maxHeight || '92vh';
+          el.style.minHeight = el.style.minHeight || '340px';
+        }
+      }
+      const inst = createGame(el, options || {});
+      el.__arenaGame = inst;
+      return inst;
+    }
+  };
+  global.ArenaGame = api;
+
+  function autoMount() {
+    document.querySelectorAll('[data-arena-game]').forEach((el) => {
+      if (!el.__arenaGame) api.mount(el, { standalone: el.hasAttribute('data-standalone'), safeArea: el.hasAttribute('data-standalone') });
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', autoMount);
+  else autoMount();
+})(window);
+
+</script>
+</body>
+</html>

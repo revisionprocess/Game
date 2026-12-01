@@ -233,6 +233,16 @@
 .ag-btn{min-width:150px;min-height:52px;padding:0 26px;border:none;border-radius:999px;background:#ffd23f;color:#1a1305;font:900 18px system-ui,sans-serif;letter-spacing:.03em;cursor:pointer;box-shadow:0 4px 0 #b08a12;transition:transform .08s,box-shadow .08s}
 .ag-btn:active{transform:translateY(3px);box-shadow:0 1px 0 #b08a12}
 .ag-btn.ag-ghost{background:rgba(255,255,255,.08);color:#fff;box-shadow:0 4px 0 rgba(0,0,0,.4)}
+.ag-roundsel{margin:6px auto 16px;padding:12px 10px 10px;max-width:360px;border-radius:16px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+.ag-rs-label{font-size:12px;font-weight:900;letter-spacing:.16em;opacity:.8;margin-bottom:8px}
+.ag-rs-row{display:flex;align-items:center;justify-content:center;gap:14px}
+.ag-rs-btn{width:52px;height:52px;border-radius:50%;border:2px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font:900 28px system-ui,sans-serif;line-height:1;cursor:pointer;touch-action:none;display:flex;align-items:center;justify-content:center}
+.ag-rs-btn:hover{background:rgba(255,255,255,.16)}
+.ag-rs-btn:active{transform:scale(.94)}
+.ag-rs-btn:disabled{opacity:.3;cursor:default;transform:none}
+.ag-rs-val{min-width:150px;font-size:22px;font-weight:900;letter-spacing:.08em}
+.ag-rs-val b{color:#ffd23f;font-size:34px;margin-left:6px}
+.ag-rs-info{font-size:12px;opacity:.7;margin-top:6px;min-height:15px}
 .ag-win{font-size:40px;font-weight:900;margin:4px 0 2px}
 .ag-narrow .ag-hud{gap:4px;padding:0 4px}
 .ag-narrow .ag-players{gap:3px}
@@ -491,6 +501,7 @@
     // ------------------------------------------------------------------
     let state = 'select';          // select | ready | countdown | playing | paused | over
     let pausedFrom = null;
+    let startRound = 1;            // value of the round picker (ready & game-over screens)
     let screen = null;             // which overlay is visible
     let selectedColor = null;
     let roundNumber = 1;
@@ -625,6 +636,54 @@
         : 'Arrow keys / WASD to steer · Space to fire · Z to pause';
     }
 
+    // ---- starting-round picker ----
+    function roundInfo(r) {
+      const rs = roundSettings(r);
+      const parts = [];
+      parts.push(rs.bombs.enabled ? `Boredom: up to ${rs.bombs.maxActive} at once` : 'No Boredom');
+      parts.push(`Opponents: ${DIFFICULTY[rs.aiLevel].name}`);
+      const pct = Math.round((ROUND_TUNING.baseTickMs / rs.tickMs - 1) * 100);
+      parts.push(pct > 0 ? `Speed +${pct}%` : 'Normal speed');
+      return parts.join(' · ');
+    }
+    function roundPickerHTML() {
+      return `<div class="ag-roundsel"><div class="ag-rs-label">SELECT STARTING ROUND</div>
+        <div class="ag-rs-row"><button class="ag-rs-btn" tabindex="-1" data-step="-1" aria-label="Lower starting round"${startRound <= 1 ? ' disabled' : ''}>−</button>
+        <div class="ag-rs-val">ROUND<b>${startRound}</b></div>
+        <button class="ag-rs-btn" tabindex="-1" data-step="1" aria-label="Higher starting round">+</button></div>
+        <div class="ag-rs-info">${roundInfo(startRound)}</div></div>`;
+    }
+    function pickerVisible() {
+      return screen === 'ready' || screen === 'out' || (screen === 'over' && !humanWon());
+    }
+    function setStartRound(r) {
+      startRound = Math.max(1, Math.floor(r) || 1);
+      const val = panel.querySelector('.ag-rs-val b');
+      if (!val) return;
+      val.textContent = String(startRound);
+      panel.querySelector('.ag-rs-info').textContent = roundInfo(startRound);
+      panel.querySelector('[data-step="-1"]').disabled = startRound <= 1;
+    }
+    // press-and-hold on − / + repeats, speeding up
+    let holdTimer = 0;
+    function stopHold() { if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; } }
+    function onStepDown(e) {
+      const btn = e.target.closest('[data-step]');
+      if (!btn || btn.disabled) return;
+      e.preventDefault();
+      const stepBy = +btn.dataset.step;
+      setStartRound(startRound + stepBy);
+      let delay = 420;
+      const repeat = () => {
+        if (stepBy < 0 && startRound <= 1) { stopHold(); return; }
+        setStartRound(startRound + stepBy);
+        delay = Math.max(60, delay * 0.8);
+        holdTimer = setTimeout(repeat, delay);
+      };
+      stopHold();
+      holdTimer = setTimeout(repeat, delay);
+    }
+
     function screenHTML(name) {
       const human = humanSnake();
       if (name === 'select') {
@@ -634,6 +693,8 @@
       if (name === 'ready') {
         const p = PAL[selectedColor];
         return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}"><div class="ag-h" style="color:${p.main}">You are ${p.name}</div>
+          ${roundPickerHTML()}
+          <div class="ag-btns" style="margin-bottom:16px"><button class="ag-btn" tabindex="-1" data-act="start">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>
           <ul class="ag-rules">
             <li><span class="ag-dot" style="background:${p.main}"></span><span><b>Eat ${p.name.toLowerCase()} spores</b> to grow. Other colors shrink you.</span></li>
             <li><span class="ag-dot" style="background:#ff7b5c"></span><span><b>Firing costs 1 segment</b> and blasts ${SHOT_DAMAGE} off whoever it hits.</span></li>
@@ -642,16 +703,16 @@
             <li><span class="ag-dot" style="background:#b07cff"></span><span>Sides wrap around. Top &amp; bottom walls hurt, except the glowing purple gates.</span></li>
             <li><span class="ag-dot" style="background:#9aa3b5"></span><span>From Round 2, <b>Boredom</b> storms appear. Get out of the circle before the countdown hits zero.</span></li>
           </ul>
-          <div class="ag-keys">${controlsText()}<br>Round ${roundNumber} · Opponents: ${difficulty().name}</div>
-          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="start">START</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>`;
+          <div class="ag-keys" style="margin-bottom:0">${controlsText()}</div>`;
       }
       if (name === 'pause') {
         return `<div class="ag-h" style="font-size:34px;letter-spacing:.12em">PAUSED</div><div class="ag-sub">Round ${roundNumber}</div><div class="ag-keys">${controlsText()}</div>
           <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="resume">RESUME</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="quit">Quit match</button></div>`;
       }
       if (name === 'out') {
-        return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}" style="filter:grayscale(.8);opacity:.7"><div class="ag-h">Game over</div><div class="ag-sub">You ran out of lives in Round ${roundNumber}. A new game starts again at Round 1.</div>
-          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">NEW GAME</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="watch">Watch</button></div>`;
+        return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}" style="filter:grayscale(.8);opacity:.7"><div class="ag-h">Game over</div><div class="ag-sub">You ran out of lives in Round ${roundNumber}.</div>
+          ${roundPickerHTML()}
+          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="watch">Watch</button></div>`;
       }
       if (name === 'over') {
         const w = winner;
@@ -669,8 +730,9 @@
           <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="next">NEXT ROUND</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Quit run</button></div>`;
         }
         return `${w ? `<img class="ag-hero" alt="" src="${ICONS[w.color]}">` : ''}<div class="ag-win" style="color:${color}">${title}</div>
-          <div class="ag-sub">Game over in Round ${roundNumber}. A new game starts at Round 1.</div>
-          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">NEW GAME</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>`;
+          <div class="ag-sub">Game over in Round ${roundNumber}.</div>
+          ${roundPickerHTML()}
+          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>`;
       }
       return '';
     }
@@ -683,11 +745,11 @@
 
     function action(act, color) {
       if (act === 'pick') { chooseColor(color); return; }
-      if (act === 'start') { startMatch(); return; }
+      if (act === 'start') { startRun(startRound); return; }
       if (act === 'select' || act === 'quit') { newRun(); state = 'select'; resetMatchVisuals(); showScreen('select'); return; }
       if (act === 'resume') { resume(); return; }
       if (act === 'next') { roundNumber++; startMatch(); return; }
-      if (act === 'newgame' || act === 'again') { newRun(); startMatch(); return; }
+      if (act === 'newgame' || act === 'again') { startRun(startRound); return; }
       if (act === 'watch') { watching = true; showScreen(null); return; }
     }
 
@@ -695,6 +757,7 @@
       if (!PAL[color]) return;
       selectedColor = color;
       newRun();
+      startRound = 1;
       for (const s of snakes) s.isHuman = s.color === color;
       state = 'ready';
       resetMatchVisuals();
@@ -706,11 +769,18 @@
       return DIFFICULTY[settings.aiLevel];
     }
 
-    // Start a fresh run: everything round-related goes back to Round 1.
+    // Reset everything round-related back to Round 1 (no match started).
     function newRun() {
       roundNumber = 1;
       applyRound();
       clearBombs();
+    }
+
+    // Begin a brand-new run on the chosen round. Uses the same roundSettings() as natural progression.
+    function startRun(round) {
+      roundNumber = Math.max(1, Math.floor(round) || 1);
+      applyRound();
+      startMatch();
     }
 
     function applyRound() {
@@ -756,6 +826,9 @@
       sporeTimer = 0;
       humanOutShown = false;
       watching = false;
+      pausedFrom = null;
+      shakeMs = 0;
+      stopHold();
       countdownMs = 3000;
       goFlashMs = 0;
       state = 'countdown';
@@ -1042,6 +1115,7 @@
       const h = humanSnake();
       if (h && h.state === 'out' && !humanOutShown && !autopilot) {
         humanOutShown = true;
+        startRound = 1;
         showScreen('out');
       }
     }
@@ -1054,6 +1128,7 @@
         const w = winner;
         for (let i = 0; i < 4; i++) sparkle(w.body.length ? w.body[0].x : CX, w.body.length ? w.body[0].y : CY, w.pal.main, 10);
       }
+      startRound = 1;
       showScreen('over');
       updateHud();
     }
@@ -2216,10 +2291,12 @@
       const code = e.code;
       const k = e.key;
       const inGame = state === 'playing' || state === 'countdown';
-      if (code in KEY_DIR) {
+      if (code in KEY_DIR && (inGame || code.startsWith('Arrow'))) {
         if (inGame) { e.preventDefault(); queueTurn(KEY_DIR[code]); }
+        else if (pickerVisible()) { e.preventDefault(); const d = KEY_DIR[code]; setStartRound(startRound + (d === 0 || d === 1 ? 1 : -1)); }
         return;
       }
+      if (pickerVisible() && (k === '+' || k === '=' || k === '-' || k === '_')) { e.preventDefault(); setStartRound(startRound + (k === '+' || k === '=' ? 1 : -1)); return; }
       if (code === 'Space' || code === 'KeyJ') {
         e.preventDefault();
         if (state === 'playing') { if (!e.repeat) fire(humanSnake()); }
@@ -2237,7 +2314,7 @@
     }
 
     function confirmKey() {
-      if (state === 'ready') startMatch();
+      if (state === 'ready') action('start');
       else if (state === 'paused') resume();
       else if (state === 'over') action(humanWon() ? 'next' : 'newgame');
       else if (screen === 'out') action('newgame');
@@ -2316,6 +2393,10 @@
     function onContextMenu(e) { e.preventDefault(); }
 
     overlay.addEventListener('click', onOverlayClick);
+    overlay.addEventListener('pointerdown', onStepDown);
+    overlay.addEventListener('pointerup', stopHold);
+    overlay.addEventListener('pointercancel', stopHold);
+    overlay.addEventListener('pointerleave', stopHold);
     overlay.addEventListener('mousedown', (e) => e.preventDefault()); // keep keyboard focus on the game
     pauseBtn.addEventListener('click', () => (state === 'paused' ? resume() : pause()));
     pauseBtn.addEventListener('mousedown', (e) => e.preventDefault());
@@ -2360,6 +2441,7 @@
       root,
       destroy() {
         destroyed = true;
+        stopHold();
         global.cancelAnimationFrame(rafId);
         global.removeEventListener('keydown', onKeyDown);
         document.removeEventListener('pointerdown', onPointerDownDoc, true);
@@ -2385,6 +2467,7 @@
         deathStats,
         setNoAI(v) { for (const s of snakes) s.noAI = !!v; },
         setRound(v) { roundNumber = v; applyRound(); },
+        get startRound() { return startRound; }, setStartRound,
         skipCountdown() { if (state === 'countdown') { countdownMs = 0; step(STEP_MS); } },
         advance(ms) { let t = 0; while (t < ms) { step(STEP_MS); t += STEP_MS; } },
         tick() { gameTick(); },

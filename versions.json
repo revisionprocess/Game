@@ -1,4 +1,17 @@
 [
-  { "version": 1, "date": "2026-12-01", "notes": "First rebuild: four-player arena, AI, touch controls, center ring" },
-  { "version": 2, "date": "2026-12-01", "notes": "Round progression, Boredom Bombs, dirt floor, Z to pause" }
+  {
+    "version": 1,
+    "date": "2026-12-01",
+    "notes": "First rebuild: four-player arena, AI, touch controls, center ring"
+  },
+  {
+    "version": 2,
+    "date": "2026-12-01",
+    "notes": "Round progression, Boredom Bombs, dirt floor, Z to pause"
+  },
+  {
+    "version": 3,
+    "date": "2026-12-01",
+    "notes": "Choose your starting round (after picking a color and on Game Over)"
+  }
 ]

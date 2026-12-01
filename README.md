@@ -55,7 +55,11 @@ Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 - The last snake standing wins.
 
 ## Rounds & difficulty
-A run starts at **Round 1**. Win a round to move on to the next one (**Next Round**). If you lose, the run is over, and **New Game** always restarts at a clean Round 1. Quitting or changing color also starts a new run.
+Flow: **choose a color → choose a starting round → PLAY**. The round picker (− ROUND N +) starts at Round 1. You can pick any higher round without unlocking it, and there's no maximum (hold + to count up fast, or use the arrow keys). The picker shows what that round's conditions will be.
+
+Win a round to move on to the next one (**Next Round**). If you lose, the run is over. The Game Over screen shows the same picker, always reset to Round 1, and **PLAY** restarts with your current color. You don't have to pick it again.
+
+A chosen starting round uses the same `roundSettings()` as natural progression. Starting on Round 5 is identical to reaching Round 5 by winning. Every new run starts from a clean state.
 
 | Round | Boredom | Opponents | Speed (ms per step) |
 |---|---|---|---|
