@@ -229,16 +229,27 @@
   // Cells in the middle of each ring opening; used to steer bounces toward a gap.
   const GAP_POINTS = [[CX, CY - 5], [CX + 5, CY], [CX, CY + 5], [CX - 5, CY]];
 
-  // ---- Phase 10: the Red Castle. Three nested walls with offset openings (2-cell corridors). ----
-  // Entrance at the bottom -> around to the top opening -> around to the bottom opening of the chamber.
-  const CASTLE = {
-    walls: [
-      { x0: 12, y0: 6, x1: 28, y1: 20, gap: { x0: 19, x1: 21, y: 20 } },   // outer wall, entrance at the bottom
-      { x0: 15, y0: 9, x1: 25, y1: 17, gap: { x0: 19, x1: 21, y: 9 } },    // middle wall, opening at the top
-      { x0: 18, y0: 12, x1: 22, y1: 14, gap: { x0: 19, x1: 21, y: 14 } }   // chamber, opening at the bottom
+  // ---- Phase 10: the Red Castle. Two square walls around the center, openings on opposite sides. ----
+  // Everything about its shape comes from CASTLE_CFG; the walls, collision, drawing and reward spot all derive from it.
+  const CASTLE_CFG = {
+    center: [CX, CY],            // also where the golden-white mushroom appears
+    layers: [                    // outermost first. half = distance from the center to the wall (cells)
+      { half: 5, gap: 'bottom' },  // outer defensive wall: entrance at the bottom
+      { half: 2, gap: 'top' }      // inner wall around the reward chamber: opening at the top
     ],
-    towers: [[12, 6], [28, 6], [12, 20], [28, 20]]
+    gapWidth: 3,                 // opening width (cells)
+    wallThickness: 1             // corridor width = outer.half - inner.half - wallThickness (= 2); chamber = 2*inner.half - 1 (= 3x3)
   };
+  const CASTLE = (() => {
+    const [cx, cy] = CASTLE_CFG.center;
+    const hw = (CASTLE_CFG.gapWidth - 1) / 2;
+    const walls = CASTLE_CFG.layers.map(({ half, gap }) => ({
+      x0: cx - half, y0: cy - half, x1: cx + half, y1: cy + half,
+      gap: { x0: cx - hw, x1: cx + hw, y: gap === 'top' ? cy - half : cy + half }
+    }));
+    const o = walls[0];
+    return { walls, towers: [[o.x0, o.y0], [o.x1, o.y0], [o.x0, o.y1], [o.x1, o.y1]] };
+  })();
   const CASTLE_MASK = new Uint8Array(N);
   (function buildCastle() {
     for (const w of CASTLE.walls) {
@@ -1505,7 +1516,7 @@
       gameOverQuote = pickWisdom();              // one saying, kept for this whole Game Over screen
       if (gameOverMusicDone || autopilot) return;
       gameOverMusicDone = true;
-      AudioMgr.musicEvent('gameover');
+      AudioMgr.stopMusic();                      // Game Over and spectating are silent: the phase music stops
     }
 
     function leaveLoading() {
@@ -1543,8 +1554,8 @@
       state = 'loading';
       loadingStart = global.performance ? global.performance.now() : 0;
       loadingReadyAt = Infinity;       // the prompt appears (and Enter works) once the screen is ready
+      AudioMgr.stopMusic();            // the loading screen has no music
       showScreen('loading');
-      AudioMgr.musicEvent('loading');
     }
 
     // ↑ ↓ ← → on the loading screen. Repeats from a held key are ignored; a wrong key resets (it may start a new try).
@@ -3924,7 +3935,7 @@
     syncAudioButtons();
     loadingStart = global.performance ? global.performance.now() : 0;
     loadingReadyAt = Infinity;
-    if (opts.skipLoading) { state = 'select'; showScreen('select'); } else { showScreen('loading'); AudioMgr.musicEvent('loading'); }
+    if (opts.skipLoading) { state = 'select'; showScreen('select'); } else showScreen('loading');   // menus are silent
     rafId = global.requestAnimationFrame(frame);
 
     const instance = {
@@ -3958,7 +3969,7 @@
         deathStats, humanDeaths,
         setNoAI(v) { for (const s of snakes) s.noAI = !!v; },
         setRound(v) { roundNumber = v; applyRound(); },
-        AudioMgr, IMAGES, WISDOM, CASTLE_MASK, get musicLevel() { return musicLevel(); }, leaveLoading, get wisdomIdx() { return wisdomIdx; }, pickWisdom, goToTitle, get secretProgress() { return secretProgress; }, get secretArmed() { return secretArmed; }, pickColor, beginFromSelect, get pickedColor() { return pickedColor; }, get gameOverQuote() { return gameOverQuote; },
+        AudioMgr, IMAGES, WISDOM, CASTLE_MASK, CASTLE_LAYERS: CASTLE_CFG.layers.length, get musicLevel() { return musicLevel(); }, leaveLoading, get wisdomIdx() { return wisdomIdx; }, pickWisdom, goToTitle, get secretProgress() { return secretProgress; }, get secretArmed() { return secretArmed; }, pickColor, beginFromSelect, get pickedColor() { return pickedColor; }, get gameOverQuote() { return gameOverQuote; },
         setObstaclesImmediate,
         powerups, spawnPowerup, heart, spawnHeart, actionPress, activateAbility, setSpaceHeld(v) { spaceHeld = !!v; },
         get powerupTimer() { return powerupTimer; }, set powerupTimer(v) { powerupTimer = v; }, set heartTimer(v) { heartTimer = v; }, get phaseSpores() { return phaseSpores; }, get totalScore() { return totalScore; }, get goalMet() { return goalMet; },

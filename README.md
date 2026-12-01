@@ -59,20 +59,19 @@ Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 
 - **Golden-white mushroom:** the build generates `docs/assets/generated/golden-white-mushroom.svg` from A.svg, with the letter removed and the cap tinted. The original file isn't changed.
 
-**Music:** Ode to Joy is no longer a continuous soundtrack. It plays **once, start to finish**, at these moments, then stays silent:
+**Music:** Ode to Joy is a **phase introduction only**. It plays once from the beginning at 25% when:
+- Phase 1 starts (including RESTART)
+- you press ENTER into the next phase
+- the hidden shortcut starts Phase 10
 
-| Moment | Volume |
-|---|---|
-| Loading screen (carries on through color selection; not restarted) | 70% |
-| Start of each phase (Phase 1 and every ENTER into the next phase, including Phase 10) | 25% |
-| Game Over (once per game; spectating and the final screen don't restart it) | 70%, or 40% while spectating |
-
-- Advancing before the song finishes restarts it from the beginning, with only ever one copy playing.
-- Pausing holds its position, and resuming continues from there.
-- Nothing else restarts it: spores, power-ups, losing a life, reaching the goal, or spectating.
-- **Music toggle:** OFF pauses the current play-through, and ON resumes it if it hadn't finished. A phase that starts while music is OFF stays silent.
-- Settings: `AUDIO_CFG.musicVolume`, `musicFadeMs`, `musicTrim` (the play-through skips the track's silent start and end).
-- Browsers block sound until the first tap or key press, so a pending play-through starts then.
+It finishes on its own and then the game is silent. Rules:
+- **Menus are silent.** That covers the loading screen, character selection, Game Over and spectating.
+- **Losing your last life stops it immediately.**
+- **Pause** holds its position, and **resume** continues it.
+- **Advancing mid-song** restarts it, and only ever one copy plays.
+- **Never restarts it:** spores, power-ups, losing a life, eliminations or reaching the goal.
+- **Music toggle:** OFF pauses the current play-through, and ON resumes it if it hadn't finished.
+- **Settings:** `AUDIO_CFG.musicVolume.playing`, `musicTrim`.
 
 **Audio buttons** (bottom left, next to Pause): ♪ music and 🔊 sound effects switch on and off independently. The choice is saved in the browser.
 
@@ -129,7 +128,7 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
   - starts a **fresh battle**: all four players go back to their home corners at starting length (3) with full lives (4), and active bombs and shots clear
   - keeps your total score
   - raises the difficulty
-- **Phase 10 is the final, endless phase, and it's set in the Red Castle.** The center ring becomes a red castle with three nested walls and openings that alternate between bottom, top and bottom. That makes a winding route with 2-cell corridors into a chamber holding the **golden-white mushroom** (+3 length, +10 points, respawns like the moon).
+- **Phase 10 is the final, endless phase, and it's set in the Red Castle.** The castle has two red walls with corner towers, an 11×11 footprint and 2-cell corridors. The outer entrance is at the bottom and the inner opening is at the top, so you go around to reach the 3×3 chamber holding the **golden-white mushroom** (+3 length, +10 points, respawns like the moon). Its shape is set by `CASTLE_CFG` (layers, entrance sides, opening width; corridor width and chamber size follow from them).
 - Phase 10 also A one-time **FINAL PHASE / SURVIVE AS LONG AS YOU CAN** message appears, and Boredom and rivals keep intensifying every 45 s. There is no Phase 11.
 - What each phase introduces:
   - Phase 1: no ring, passive rivals.
@@ -179,7 +178,7 @@ Every balance value is in the **`BALANCE`** block near the top of `src/arena-gam
 | Boredom | the `bomb.*` group |
 | Power-ups | `moon.*`; `powerups.*` (`intervalMs`, `lifetimeMs`, `maxOnBoard`, `weights`, `inventoryMax`); `abilities.A/B/C/D` (durations, bomb radius and countdown, `speedFactor`, `costsSegment`, `cooldownMs`), `abilities.activationLockMs`; `hearts.*` |
 | Look | `headScale` |
-| Assets & castle | `ASSET_FILES` (file mapping), `LOADING_MS` (0 = wait for Enter), `CASTLE` (wall rectangles and openings), `BALANCE.goldenWhite` (growth, points, respawn) |
+| Assets & castle | `ASSET_FILES` (file mapping), `LOADING_MS` (0 = wait for Enter), `CASTLE_CFG` (center = reward spot, layers, entrance sides, opening width, wall thickness), `BALANCE.goldenWhite` (growth, points, respawn) |
 | Audio | `AUDIO_CFG` (music volume per screen, fade time, loop points, effect volumes, max overlapping voices, preferences key) |
 | Sayings | `WISDOM` (the list), `WISDOM_ROTATE_MS`, `WISDOM_FADE_MS` |
 

@@ -877,7 +877,7 @@ console.log('\nArtwork, screens, sayings & the Red Castle');
   await lp.keyboard.press('Enter');
   check('Enter on the loading screen starts the journey (color selection)', (await lp.evaluate(() => G.debug.screen)) === 'select');
   const lm1 = await lp.evaluate(() => ({ ev: G.debug.AudioMgr.musicEvents, st: G.debug.AudioMgr.musicState(), level: G.debug.musicLevel }));
-  check('Ode to Joy plays once for loading + color selection (not restarted)', lm0.ev === 1 && lm0.st === 'playing' && lm1.ev === 1 && lm1.level === 'select', { lm0, lm1 });
+  check('no background music on the loading screen or character selection', lm0.ev === 0 && lm0.st === 'idle' && lm1.ev === 0 && lm1.st === 'idle', { lm0, lm1 });
   check('no runtime errors (loading)', lerr.length === 0, lerr);
   await ctx0.close();
 
@@ -960,7 +960,7 @@ console.log('\nArtwork, screens, sayings & the Red Castle');
     for (let i = 0; i < 135; i++) d.collectScore();
     d.action('advance'); d.setNoAI(true);
     for (let i = 0; i < 40; i++) d.tick();
-    out.p10 = { round: d.round, castle: Array.from(d.OBSTACLE).every((v, i) => v === d.CASTLE_MASK[i]), walls: Array.from(d.CASTLE_MASK).filter(Boolean).length, can: d.canAdvance(), reward: d.powerAvailable };
+    out.p10 = { round: d.round, castle: Array.from(d.OBSTACLE).every((v, i) => v === d.CASTLE_MASK[i]), walls: Array.from(d.CASTLE_MASK).filter(Boolean).length, box: (() => { let x0 = 99, x1 = -1, y0 = 99, y1 = -1; d.CASTLE_MASK.forEach((v, i) => { if (!v) return; const x = i % 41, y = (i / 41) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }); return (x1 - x0 + 1) * (y1 - y0 + 1); })(), layers: d.CASTLE_LAYERS, can: d.canAdvance(), reward: d.powerAvailable };
     // BFS from outside to the center: reachable, and the route winds
     const COLS = d.COLS, ROWS = d.ROWS; const dist = new Int32Array(COLS * ROWS).fill(-1); const q = [3 * COLS + 3]; dist[q[0]] = 0;
     while (q.length) { const c = q.shift(); const x = c % COLS, y = (c / COLS) | 0; for (let k = 0; k < 4; k++) { const n = d.stepIdx(x, y, k); if (n < 0 || d.OBSTACLE[n] || dist[n] >= 0) continue; dist[n] = dist[c] + 1; q.push(n); } }
@@ -978,11 +978,25 @@ console.log('\nArtwork, screens, sayings & the Red Castle');
     return out;
   });
   check('phases before 10 keep the cornucopia ring', castle.p9, castle);
-  check('Phase 10 turns the center into the Red Castle', castle.p10.round === 10 && castle.p10.castle && castle.p10.walls > 80 && castle.p10.reward, castle.p10);
+  check('Phase 10 turns the center into the Red Castle', castle.p10.round === 10 && castle.p10.castle && castle.p10.reward, castle.p10);
+  check('the castle has two walls and a much smaller footprint (11x11, was 17x15)', castle.p10.layers === 2 && castle.p10.box === 121 && castle.p10.walls === 50, castle.p10);
   check('no next-phase prompt in Phase 10', !castle.p10.can, castle.p10);
-  check('the castle interior is reachable along a winding route', castle.reach > 0 && castle.reach > castle.straight + 15, castle);
+  check('the castle interior is reachable along a winding route', castle.reach > 0 && castle.reach > castle.straight + 6, castle);
   check('castle walls are solid but bumping them doesn\'t kill', castle.bump.lives === 4 && castle.bump.state === 'alive', castle.bump);
   check('golden-white mushroom: +3 length, +10 points', castle.gw.len === 6 && castle.gw.pts === 10 && castle.gw.gone, castle.gw);
+  const aiNav = await page.evaluate(() => {
+    const d = G.debug; d.setRound(10); d.startMatch(); d.skipCountdown(); d.setNoAI(false); d.clearBombs(); d.bombTimer = 1e9;
+    const h = d.snakes.find((s) => s.isHuman); d.freeze(h);
+    let takenBy = null, t = 0, inChamber = new Set();
+    while (t < 90000 && !takenBy) {
+      const avail = d.powerAvailable;
+      d.advance(130); t += 130;
+      for (const s of d.snakes) if (!s.isHuman && s.body.length && Math.abs(s.body[0].x - d.CX) <= 1 && Math.abs(s.body[0].y - d.CY) <= 1) inChamber.add(s.color);
+      if (avail && !d.powerAvailable) takenBy = [...inChamber].join(',') || 'someone';
+    }
+    return { takenBy, seconds: Math.round(t / 1000), inChamber: [...inChamber] };
+  });
+  check('AI opponents navigate into the castle and take the reward', !!aiNav.takenBy && aiNav.inChamber.length >= 1, aiNav);
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(shots, 'red-castle.png') });
   check('no runtime errors (artwork/castle)', errors.length === 0, errors);
@@ -1162,7 +1176,7 @@ console.log('\nAudio');
     // Game Over: once, louder; spectating and the final screen don't restart it
     blue.invMs = 0; blue.immuneMs = 0;
     n = e(); blue.lives = 1; d.setBody(blue, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); out.gameOver = { added: e() - n, st: M.musicState(), screen: d.screen };
-    n = e(); d.action('watch'); const [r, , y, g] = d.snakes; [y, g].forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; }); r.invMs = 1e9; d.advance(1500); out.spectate = { added: e() - n, screen: d.screen };
+    n = e(); d.action('watch'); out.watchSt = M.musicState(); const [r, , y, g] = d.snakes; [y, g].forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; }); r.invMs = 1e9; d.advance(1500); out.spectate = { added: e() - n, screen: d.screen }; out.spectateSt = M.musicState();
     out.loopFlag = M.musicLoops ? M.musicLoops() : false;
     d.setNoAI(false);
     return out;
@@ -1176,8 +1190,8 @@ console.log('\nAudio');
   check('music toggle pauses and resumes the same play-through', mus.off === 'paused' && mus.on === 'playing' && mus.toggleAdded === 0, mus);
   check('with music off, a new phase stays silent (and stays silent when turned back on)', mus.offPhase.added === 0 && mus.offPhase.st === 'idle' && mus.onLater === 'idle', mus);
   check('every phase through Phase 10 gets its own single play-through', mus.toTen.round === 10 && mus.toTen.added === 10 - 3, mus.toTen);
-  check('Game Over plays it once (70%)', mus.gameOver.added === 1 && mus.gameOver.st === 'playing' && mus.gameOver.screen === 'out', mus.gameOver);
-  check('spectating does not restart it; when the watch ends it is back to the loading screen', mus.spectate.added === 1 && mus.spectate.screen === 'loading', mus.spectate);
+  check('losing the final life stops the music; Game Over is silent', mus.gameOver.added === 0 && mus.gameOver.st === 'idle' && mus.gameOver.screen === 'out', mus.gameOver);
+  check('spectating and the return to the loading screen stay silent', mus.spectate.added === 0 && mus.spectate.screen === 'loading' && mus.spectateSt === 'idle', mus.spectate);
   // toggles + persistence
   await page.evaluate(() => { const d = G.debug; d.AudioMgr.setSfx(false); d.chooseColor('red'); d.skipCountdown(); });
   await page.click('.ag-audbtn[data-aud="music"]');
@@ -1215,10 +1229,12 @@ console.log('\nAudio');
     const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-9999px;width:600px;height:400px'; document.body.appendChild(host);
     const g = ArenaGame.mount(host, { debug: true, skipLoading: true, assetBase: 'assets/' });
     const M = g.debug.AudioMgr;
-    return { mode: M.mode, ready: M.ready, playing: M.musicPlaying(), instances: M.musicInstances() };
+    const menu = { playing: M.musicPlaying(), state: M.musicState() };
+    g.debug.chooseColor('red');
+    return { mode: M.mode, ready: M.ready, menu, playing: M.musicPlaying(), instances: M.musicInstances() };
   });
   check('on a web server, audio decodes with WebAudio', st.mode === 'webaudio' && st.ready, st);
-  check('music starts after the first interaction, as a single instance', st.playing && st.instances === 1, st);
+  check('menus are silent; a phase start plays music as a single instance', !st.menu.playing && st.playing && st.instances === 1, st);
   const end = await page.evaluate(async () => {
     const host = document.querySelectorAll('[data-arena-game], div')[0];
     const g = document.querySelector('body > div:last-child').__arenaGame; const d = g.debug, M = d.AudioMgr;
