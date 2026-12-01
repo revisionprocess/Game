@@ -653,6 +653,33 @@ console.log('\nPhases, scoring & power-ups');
   check('the final-phase notice is one-time', fin.noticeGone, fin);
   check('Phase 10 keeps intensifying over time', fin.ramp.steps === 3 && fin.ramp.eff1 > fin.ramp.eff0 && fin.ramp.cd1 < fin.ramp.cd0, fin.ramp);
 
+  // Phase 10 waves: clearing all three brings them back with full lives, stronger each time
+  const waves = await page.evaluate(() => {
+    const d = G.debug; d.chooseColor('red'); d.setRound(10); d.startMatch(); d.skipCountdown(); d.setNoAI(true);
+    const [red, ...rivals] = d.snakes; red.invMs = 1e9; d.clearBombs(); d.bombTimer = 1e9;
+    const ai1 = JSON.stringify(d.ai); const out = { w0: d.wave, waves: [] };
+    for (let n = 0; n < 2; n++) {
+      rivals.forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; });
+      d.advance(300);
+      const mid = { wave: d.wave, states: rivals.map((s) => s.state + ':' + s.lives), hud: document.querySelector('.ag-wave').textContent };
+      d.clearSpores(); d.advance(5600);
+      mid.after = rivals.map((s) => s.state + ':' + s.lives + ':' + s.body.length);
+      mid.ai = JSON.stringify(d.ai);
+      out.waves.push(mid);
+    }
+    out.ai1 = ai1; out.state = d.state;
+    d.setRound(10); d.startMatch(); d.skipCountdown();
+    out.reset = { wave: d.wave, hud: document.querySelector('.ag-wave').textContent, lens: d.snakes.slice(1).map((s) => s.body.length) };
+    d.setNoAI(false);
+    return out;
+  });
+  const [w2, w3] = waves.waves;
+  check('Phase 10: clearing the rivals starts wave 2 with full lives', waves.w0 === 1 && w2.wave === 2 && w2.states.every((r) => r === 'respawn:4') && w2.hud === 'WAVE 2', waves);
+  check('wave 2 rivals return longer (5 segments) after the pause', w2.after.every((r) => r === 'alive:4:5'), w2.after);
+  check('wave 3 is longer again (7) and the game goes on', w3.wave === 3 && w3.after.every((r) => r === 'alive:4:7') && waves.state === 'playing', w3);
+  check('each wave makes the rivals smarter', w2.ai !== waves.ai1 && w3.ai !== w2.ai, { a1: waves.ai1, a2: w2.ai, a3: w3.ai });
+  check('a new game starts back at wave 1', waves.reset.wave === 1 && waves.reset.hud === '' && waves.reset.lens.every((l) => l === 3), waves.reset);
+
   // elimination rewards: +5 only for lives the player takes
   const kill = await page.evaluate(() => {
     const d = G.debug; d.chooseColor('red'); d.setRound(3); d.startMatch(); d.skipCountdown(); d.setNoAI(true);

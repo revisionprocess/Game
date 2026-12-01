@@ -87,6 +87,13 @@
     // --- between phases ---
     resetPlayersEachPhase: true,  // every new phase: all four players back to start length, full lives, home corner
     // A rival with 0 lives stays out for the rest of the phase. Knocking out all three completes the phase.
+    // Phase 10 is endless: clearing all three brings them back as a new, stronger wave.
+    finalWaves: {
+      returnDelayMs: 5000,       // pause before the next wave returns (countdown rings at their corners)
+      aiStepsPerWave: 3,         // each wave moves the rivals' skill this far up the difficulty curve (it tops out at the curve's end)
+      extraLengthPerWave: 2,     // each wave starts this many segments longer...
+      maxStartLength: 15         // ...up to this length
+    },
 
     // --- difficulty: one progression for everyone, driven by the phase ---
     // Each phase counts as `phaseWeight` steps on the internal 1..curvePhases difficulty curve
@@ -280,6 +287,7 @@
 .ag-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;width:var(--ag-cw,100%);max-width:100%;height:100%}
 .ag-phase{display:flex;align-items:baseline;gap:8px;line-height:1}
 .ag-phase small,.ag-lives small{font-size:max(10px,calc(var(--ag-hud)*.24));font-weight:900;letter-spacing:.14em;color:rgba(255,255,255,.8)}
+.ag-wave{font-style:normal;font-size:max(10px,calc(var(--ag-hud)*.24));font-weight:900;letter-spacing:.12em;color:#ff8a8a}
 .ag-phase b{font-size:calc(var(--ag-hud)*.6);font-weight:900;color:#ffd23f;font-variant-numeric:tabular-nums}
 .ag-rivals{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;justify-content:center;gap:max(10px,calc(var(--ag-hud)*.35))}
 .ag-rgroup{display:flex;justify-content:center;min-width:calc(4 * max(7px,calc(var(--ag-hud)*.16)) + 3 * 3px + 12px);gap:3px;align-items:center;padding:4px 6px;border-radius:999px;background:rgba(255,255,255,.05)}
@@ -1121,7 +1129,7 @@
     if (opts.safeArea) root.classList.add('ag-safe');
     root.innerHTML = `
       <div class="ag-hud"><div class="ag-bar">
-        <div class="ag-phase" aria-label="Phase"><small>PHASE</small><b>1</b></div>
+        <div class="ag-phase" aria-label="Phase"><small>PHASE</small><b>1</b><em class="ag-wave"></em></div>
         <div class="ag-rivals" aria-label="Opponents' lives"></div>
         <div class="ag-lives" aria-label="Lives"><small>LIVES</small><span class="ag-heartrow"></span><span class="ag-imm"></span></div>
       </div></div>
@@ -1187,6 +1195,9 @@
     let selectEnteredAt = 0;           // guards against one Enter press going through two screens
     let loadingReadyAt = 0;            // when the loading screen may be continued
     let gameOverQuote = '';            // the one static saying for this Game Over
+    let wave = 1;                      // Phase 10 wave (1 = the rivals you met when the phase began)
+    let waveAi = null, waveAiKey = '';
+    let bannerText = '';
     let ignoreLoadingClick = false;    // embedded game: the click that focuses it doesn't also skip the loading screen
     let pausedFrom = null;
     let startRound = 1;            // value of the round picker (ready & game-over screens)
@@ -1296,10 +1307,12 @@
       const imm = h && h.immuneMs > 0 ? Math.ceil(h.immuneMs / 1000) : 0;
       const finite = Number.isFinite(settings.goal);
       const rivals = snakes.filter((s) => s !== h);
-      const key = `${roundNumber}|${lives}|${imm}|${phaseSpores}|${settings.goal}|${goalMet}|${h ? h.color : ''}|${rivals.map((s) => s.lives).join(',')}`;
+      const key = `${roundNumber}|${wave}|${lives}|${imm}|${phaseSpores}|${settings.goal}|${goalMet}|${h ? h.color : ''}|${rivals.map((s) => s.lives).join(',')}`;
       if (key !== hudKey) {
         hudKey = key;
         roundEl.textContent = String(roundNumber);
+        const wv = root.querySelector('.ag-wave');
+        wv.textContent = roundNumber === BALANCE.finalPhase && wave > 1 ? 'WAVE ' + wave : '';
         let hs = '';
         for (let i = 0; i < Math.max(START_LIVES, lives); i++) hs += `<i class="${i < lives ? '' : 'ag-empty'}">♥</i>`;
         heartsEl.innerHTML = hs;
@@ -1566,7 +1579,15 @@
     }
 
     function difficulty() {
-      return settings.ai;
+      if (wave <= 1 || roundNumber !== BALANCE.finalPhase) return settings.ai;
+      const key = wave + ':' + overtimeSteps;
+      if (key !== waveAiKey) { waveAiKey = key; waveAi = roundSettings(roundNumber, overtimeSteps + (wave - 1) * BALANCE.finalWaves.aiStepsPerWave).ai; }
+      return waveAi;
+    }
+    function rivalStartLength(s) {
+      if (s.isHuman || wave <= 1 || roundNumber !== BALANCE.finalPhase) return START_LEN;
+      const W = BALANCE.finalWaves;
+      return Math.min(W.maxStartLength, START_LEN + (wave - 1) * W.extraLengthPerWave);
     }
 
     // Reset everything round-related back to Round 1 (no match started).
@@ -1626,6 +1647,7 @@
       rivalsCleared = false;
       phaseTime = 0;
       phaseBannerMs = 2200;
+      bannerText = '';
       if ((settings.ring && !prevRing) || (settings.castle && !prevCastle)) ringPending = true;
       if (settings.castle && !prevCastle) { powerAvailable = true; powerTimer = 0; }
       if (settings.bombs.enabled && !prevBombs) bombTimer = BALANCE.bomb.firstDelayMs;
@@ -1648,6 +1670,17 @@
       else if (settings.ring && !prevRing) toast(`Phase ${roundNumber} — Competition! The ring rises.`, '#ffd23f');
       else toast(`Phase ${roundNumber} — fresh battle!`, '#ffd23f');
       updateHud();
+    }
+
+    // Phase 10: the rivals come back with full lives, a bit smarter and longer each time.
+    function nextWave() {
+      wave++;
+      waveAiKey = '';
+      rivalsCleared = false;                       // the next full clear starts another wave
+      reviveRivals(BALANCE.finalWaves.returnDelayMs);
+      bannerText = 'WAVE ' + wave;
+      phaseBannerMs = 2200;
+      toast(`Wave ${wave}: they're back, stronger!`, '#ff8a8a');
     }
 
     function reviveRivals(delayMs) {
@@ -1721,6 +1754,7 @@
 
     function startMatch() {
       if (!selectedColor) { showScreen('select'); return; }
+      wave = 1; waveAiKey = '';
       applyRound();
       resetMatchVisuals();
       bombTimer = BALANCE.bomb.firstDelayMs;
@@ -1790,7 +1824,8 @@
     function spawnSnake(s, withInvincibility) {
       const sp = s.spawn;
       s.body.length = 0;
-      for (let k = 0; k < START_LEN; k++) {
+      const startLen = rivalStartLength(s);
+      for (let k = 0; k < startLen; k++) {
         s.body.push({ x: (sp.x - DX[sp.dir] * k + COLS) % COLS, y: sp.y - DY[sp.dir] * k });
       }
       syncFrom(s);
@@ -1921,7 +1956,7 @@
 
       simTime += dt;
       phaseTime += dt;
-      if (phaseBannerMs > 0) phaseBannerMs -= dt;
+      if (phaseBannerMs > 0) { phaseBannerMs -= dt; if (phaseBannerMs <= 0) bannerText = ''; }
       if (finalNoticeMs > 0) { finalNoticeMs -= dt; if (finalNoticeMs <= 0) updateNotice(); }
       // Endless Phase 10: Boredom and rivals keep intensifying
       if (roundNumber === BALANCE.finalPhase) {
@@ -2257,9 +2292,9 @@
         if (!rivalsCleared) {
           rivalsCleared = true;
           if (roundNumber < BALANCE.finalPhase) toast('All rivals eliminated! Press ENTER when you\'re ready', last.pal.main);
-          else toast('All rivals eliminated — survive the Boredom!', last.pal.main);
           if (last.body.length) sparkle(last.body[0].x, last.body[0].y, '#ffd23f', 24);
           if (autopilot && roundNumber < BALANCE.finalPhase) advancePhase();
+          if (roundNumber === BALANCE.finalPhase) nextWave();
           updateHud();
         }
         return;
@@ -3604,9 +3639,10 @@
         ctx.font = `900 ${fs}px system-ui, sans-serif`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.lineWidth = fs * 0.1; ctx.strokeStyle = 'rgba(0,0,0,0.8)';
-        ctx.strokeText(`PHASE ${roundNumber}`, W / 2, H * 0.3);
+        const btxt = bannerText || `PHASE ${roundNumber}`;
+        ctx.strokeText(btxt, W / 2, H * 0.3);
         ctx.fillStyle = '#ffd23f';
-        ctx.fillText(`PHASE ${roundNumber}`, W / 2, H * 0.3);
+        ctx.fillText(btxt, W / 2, H * 0.3);
         ctx.restore();
       }
 
@@ -3951,7 +3987,7 @@
         deathStats, humanDeaths,
         setNoAI(v) { for (const s of snakes) s.noAI = !!v; },
         setRound(v) { roundNumber = v; applyRound(); },
-        AudioMgr, IMAGES, WISDOM, CASTLE_MASK, CASTLE_LAYERS: CASTLE_CFG.layers.length, get musicLevel() { return musicLevel(); }, leaveLoading, get wisdomIdx() { return wisdomIdx; }, pickWisdom, goToTitle, get secretProgress() { return secretProgress; }, get secretArmed() { return secretArmed; }, pickColor, beginFromSelect, get pickedColor() { return pickedColor; }, get gameOverQuote() { return gameOverQuote; },
+        AudioMgr, IMAGES, WISDOM, CASTLE_MASK, CASTLE_LAYERS: CASTLE_CFG.layers.length, get wave() { return wave; }, get ai() { return difficulty(); }, get musicLevel() { return musicLevel(); }, leaveLoading, get wisdomIdx() { return wisdomIdx; }, pickWisdom, goToTitle, get secretProgress() { return secretProgress; }, get secretArmed() { return secretArmed; }, pickColor, beginFromSelect, get pickedColor() { return pickedColor; }, get gameOverQuote() { return gameOverQuote; },
         setObstaclesImmediate,
         powerups, spawnPowerup, heart, spawnHeart, actionPress, activateAbility, setSpaceHeld(v) { spaceHeld = !!v; },
         get powerupTimer() { return powerupTimer; }, set powerupTimer(v) { powerupTimer = v; }, set heartTimer(v) { heartTimer = v; }, get phaseSpores() { return phaseSpores; }, get totalScore() { return totalScore; }, get goalMet() { return goalMet; },

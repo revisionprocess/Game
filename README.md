@@ -129,7 +129,8 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
   - keeps your total score
   - raises the difficulty
 - **Phase 10 is the final, endless phase, and it's set in the Red Castle.** The castle has two red walls with corner towers, an 11×11 footprint and 2-cell corridors. The outer entrance is at the bottom and the inner opening is at the top, so you go around to reach the 3×3 chamber holding the **golden-white mushroom** (+3 length, +10 points, respawns like the moon). Its shape is set by `CASTLE_CFG` (layers, entrance sides, opening width; corridor width and chamber size follow from them).
-- Phase 10 also A one-time **FINAL PHASE / SURVIVE AS LONG AS YOU CAN** message appears, and Boredom and rivals keep intensifying every 45 s. There is no Phase 11.
+- In Phase 10 a one-time **FINAL PHASE / SURVIVE AS LONG AS YOU CAN** message appears, and Boredom and rivals keep intensifying every 45 s. There is no Phase 11.
+- **Phase 10 waves:** eliminating all three rivals in Phase 10 doesn't end anything. After 5 s they return to their corners with **full lives** as a new wave ("WAVE 2", "WAVE 3"… on screen and next to the phase number). Each wave they're smarter (hunting, shooting, dodging, seeking power-ups, moved 3 steps up the difficulty curve until it tops out) and start 2 segments longer (up to 15). Each of their lives you take still gives +5. Speed and Boredom are not affected by waves. A new game starts back at wave 1.
 - What each phase introduces:
   - Phase 1: no ring, passive rivals.
   - Phase 2: the stone ring rises.
@@ -172,6 +173,7 @@ Every balance value is in the **`BALANCE`** block near the top of `src/arena-gam
 | Between phases | `resetPlayersEachPhase`, `rivalReturnMs` |
 | Difficulty curve | `phaseWeight` (how far each phase moves along the curve), `curvePhases`, `curveExponent`, `aiFrom` → `aiTo` |
 | Endless Phase 10 | `finalRampEveryMs`, `finalRampStep`, `finalRampMax` |
+| Phase 10 waves | `finalWaves` (`returnDelayMs`, `aiStepsPerWave`, `extraLengthPerWave`, `maxStartLength`) |
 | Rival boldness within a phase | `aiRampEveryMs`, `aiRampMax` |
 | Speed | `baseTickMs`, `gentlePhases`, `tickStepMs`, `minTickMs` |
 | Spores | `spores.max`, `start`, `spawnMs`, `lifeMs` |

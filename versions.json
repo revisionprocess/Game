@@ -68,5 +68,10 @@
     "version": 14,
     "date": "2026-12-01",
     "notes": "Smaller two-wall Red Castle; Ode to Joy only as each phase's introduction (menus silent)"
+  },
+  {
+    "version": 15,
+    "date": "2026-12-01",
+    "notes": "Phase 10 waves: eliminated rivals return with full lives, stronger each wave"
   }
 ]
