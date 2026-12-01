@@ -804,7 +804,10 @@
   };
   // Where the "(insert quote)" placeholder sits in the Game Over artwork (percent of the 579.88 x 375.21 viewBox)
   const GAMEOVER_QUOTE_BOX = { left: 7, right: 7, top: 87.5, bottom: 2, bg: '#231f20' };
-  const LOADING_MS = 3500;                 // the loading screen moves on by itself after this (or on any tap/key)
+  const LOADING_MS = 0;                    // 0 = the loading screen waits for Enter/Return (or a tap). >0 = also moves on after this many ms
+  // A secret shortcut, entered on the loading screen only (arrow keys, in order). Not shown anywhere.
+  const SECRET_SEQUENCE = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+  const SECRET_PHASE = 10;
 
   const SCRIPT_SRC = (document.currentScript && document.currentScript.src) || '';
   function resolveAssetBase(explicit) {
@@ -1148,6 +1151,9 @@
     let loadingStart = 0;
     let wisdomEl = null, wisdomIdx = -1, wisdomAt = 0, wisdomPhase = 0;
     let gameOverMusicDone = false;     // Game Over plays Ode to Joy once per game
+    let secretProgress = 0;            // how much of SECRET_SEQUENCE has been typed (loading screen only)
+    let secretArmed = false;           // code entered before a color was chosen: the color pick starts SECRET_PHASE
+    let ignoreLoadingClick = false;    // embedded game: the click that focuses it doesn't also skip the loading screen
     let pausedFrom = null;
     let startRound = 1;            // value of the round picker (ready & game-over screens)
     let screen = null;             // which overlay is visible
@@ -1405,8 +1411,8 @@
       const human = humanSnake();
       if (name === 'loading') {
         return imgReady('loading')
-          ? `<div class="ag-loadwrap" data-act="loaded"><img class="ag-loadimg" alt="" src="${IMAGES['url-loading']}"><div class="ag-loadhint">${touchMode ? 'TAP TO CONTINUE' : 'PRESS ANY KEY'}</div></div>`
-          : `<div class="ag-loadwrap" data-act="loaded"><div class="ag-loadhint">${touchMode ? 'TAP TO CONTINUE' : 'PRESS ANY KEY'}</div></div>`;
+          ? `<div class="ag-loadwrap" data-act="loaded"><img class="ag-loadimg" alt="" src="${IMAGES['url-loading']}"><div class="ag-loadhint">${touchMode ? 'TAP TO CONTINUE' : 'PRESS ENTER'}</div></div>`
+          : `<div class="ag-loadwrap" data-act="loaded"><div class="ag-loadhint">${touchMode ? 'TAP TO CONTINUE' : 'PRESS ENTER'}</div></div>`;
       }
       if (name === 'select') {
         return `<div class="ag-h">Choose your color</div>
@@ -1416,7 +1422,7 @@
         return `${gameOverArt()}
           <div class="ag-win" style="color:#ffd23f;font-size:34px">Score ${totalScore}</div>
           <div class="ag-sub">You reached Phase ${roundNumber}.</div>
-          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY AGAIN</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="watch">Watch</button></div>`;
+          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY AGAIN</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="watch">Watch</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="title">Title screen</button></div>`;
       }
       if (name === 'over') {
         const w = winner;
@@ -1424,7 +1430,7 @@
         const color = w ? w.pal.main : '#fff';
         return `${gameOverArt()}<div class="ag-win" style="color:${color};font-size:30px">${title}</div>
           <div class="ag-sub">Game over in Phase ${roundNumber} · Your score: <b style="color:#ffd23f">${totalScore}</b></div>
-          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY AGAIN</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>`;
+          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY AGAIN</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="title">Title screen</button></div>`;
       }
       return '';
     }
@@ -1437,16 +1443,18 @@
 
     function action(act, color) {
       if (act === 'pick') { chooseColor(color); return; }
-      if (act === 'loaded') { leaveLoading(); return; }
+      if (act === 'loaded') { if (ignoreLoadingClick) { ignoreLoadingClick = false; return; } leaveLoading(); return; }
+      if (act === 'title') { goToTitle(); return; }
       if (act === 'start') { startRun(1); return; }
       if (act === 'select' || act === 'quit') { if (state === 'paused' || act === 'quit') AudioMgr.stopMusic(); setPausedUI(false); newRun(); state = 'select'; resetMatchVisuals(); showScreen('select'); return; }
       if (act === 'resume') { resume(); return; }
-      if (act === 'newgame' || act === 'again') { startRun(1); return; }   // every new game starts at Phase 1
+      if (act === 'newgame' || act === 'again') { secretArmed = false; startRun(1); return; }   // every new game starts at Phase 1
       if (act === 'watch') { watching = true; showScreen(null); return; }
       if (act === 'advance') { if (canAdvanceManually()) advancePhase(); return; }
     }
 
     function gameOverMusic() {
+      secretArmed = false; secretProgress = 0;   // the shortcut only lasts for the game it started
       if (gameOverMusicDone || autopilot) return;
       gameOverMusicDone = true;
       AudioMgr.musicEvent('gameover');
@@ -1455,9 +1463,39 @@
     function leaveLoading() {
       if (state !== 'loading') return;
       AudioMgr.unlock();
+      secretProgress = 0;
       state = 'select';
       resetMatchVisuals();
       showScreen('select');
+    }
+
+    // Back to the loading/title screen (from Game Over). Keeps the chosen color; the secret can be entered again.
+    function goToTitle() {
+      setPausedUI(false);
+      watching = false;
+      secretProgress = 0;
+      secretArmed = false;
+      newRun();
+      resetMatchVisuals();
+      state = 'loading';
+      loadingStart = global.performance ? global.performance.now() : 0;
+      showScreen('loading');
+    }
+
+    // ↑ ↓ ← → on the loading screen. Repeats from a held key are ignored; a wrong key resets (it may start a new try).
+    function secretKey(code) {
+      if (state !== 'loading') { secretProgress = 0; return false; }
+      if (code === SECRET_SEQUENCE[secretProgress]) secretProgress++;
+      else secretProgress = code === SECRET_SEQUENCE[0] ? 1 : 0;
+      if (secretProgress < SECRET_SEQUENCE.length) return false;
+      secretProgress = 0;
+      AudioMgr.unlock();
+      if (selectedColor) { startRun(SECRET_PHASE); return true; }   // straight into the Red Castle with your color
+      secretArmed = true;                                          // first visit: the color pick starts there
+      state = 'select';
+      resetMatchVisuals();
+      showScreen('select');
+      return true;
     }
 
     function chooseColor(color) {
@@ -1467,7 +1505,9 @@
       startRound = 1;
       for (const s of snakes) s.isHuman = s.color === color;
       updateHud();
-      startRun(1);                     // choosing a color starts Phase 1 right away
+      const phase = secretArmed ? SECRET_PHASE : 1;
+      secretArmed = false;
+      startRun(phase);                 // choosing a color starts Phase 1 right away (or the secret Phase 10)
     }
 
     function difficulty() {
@@ -3570,7 +3610,7 @@
       let steps = 0;
       while (acc >= STEP_MS && steps < 30) { step(STEP_MS); acc -= STEP_MS; steps++; }
       if (IMAGES.version !== seenImgVersion) onImagesChanged();
-      if (state === 'loading' && now - loadingStart > LOADING_MS) leaveLoading();
+      if (state === 'loading' && LOADING_MS > 0 && now - loadingStart > LOADING_MS) leaveLoading();
       AudioMgr.setLevel(musicLevel());
       AudioMgr.update(dt);
       updateWisdom(now);
@@ -3632,7 +3672,13 @@
     function onKeyDown(e) {
       if (!engaged) return;
       AudioMgr.unlock();
-      if (state === 'loading') { e.preventDefault(); leaveLoading(); return; }
+      if (state === 'loading') {
+        const code = e.code;
+        if (SECRET_SEQUENCE.includes(code)) { e.preventDefault(); if (!e.repeat) secretKey(code); return; }
+        if (code === 'Enter' || code === 'NumpadEnter' || code === 'Space') { e.preventDefault(); if (!e.repeat) leaveLoading(); return; }
+        if (!e.repeat) secretProgress = 0;          // any other key breaks the sequence
+        return;
+      }
       const code = e.code;
       const k = e.key;
       const inGame = state === 'playing' || state === 'countdown';
@@ -3678,6 +3724,7 @@
     function onPointerDownDoc(e) {
       const inside = root.contains(e.target);
       if (inside) AudioMgr.unlock();
+      if (inside && !engaged && state === 'loading') ignoreLoadingClick = true;
       if (!inside && engaged && !opts.standalone) {
         engaged = false;
         if (state === 'playing' || state === 'countdown') pause();
@@ -3839,7 +3886,7 @@
         deathStats, humanDeaths,
         setNoAI(v) { for (const s of snakes) s.noAI = !!v; },
         setRound(v) { roundNumber = v; applyRound(); },
-        AudioMgr, IMAGES, WISDOM, CASTLE_MASK, get musicLevel() { return musicLevel(); }, leaveLoading, get wisdomIdx() { return wisdomIdx; }, pickWisdom,
+        AudioMgr, IMAGES, WISDOM, CASTLE_MASK, get musicLevel() { return musicLevel(); }, leaveLoading, get wisdomIdx() { return wisdomIdx; }, pickWisdom, goToTitle, get secretProgress() { return secretProgress; }, get secretArmed() { return secretArmed; },
         setObstaclesImmediate,
         powerups, spawnPowerup, heart, spawnHeart, actionPress, activateAbility, setSpaceHeld(v) { spaceHeld = !!v; },
         get powerupTimer() { return powerupTimer; }, set powerupTimer(v) { powerupTimer = v; }, set heartTimer(v) { heartTimer = v; }, get phaseSpores() { return phaseSpores; }, get totalScore() { return totalScore; }, get goalMet() { return goalMet; },

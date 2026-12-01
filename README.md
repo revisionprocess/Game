@@ -78,8 +78,13 @@ Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 **Audio buttons** (bottom left, next to Pause): ♪ music and 🔊 sound effects switch on and off independently. The choice is saved in the browser.
 
 ## Starting a game
-**Loading screen → choose a color → play.** The color screen also says *Can you make it to the Red Castle?* Choosing a color starts Phase 1 right away. There are no other options, instructions or phase selection.
-- Every new game and every restart begins at Phase 1. Higher phases have to be earned.
+**Loading screen (press Enter / Return or tap) → choose a color → play.** The loading screen waits for you (`LOADING_MS = 0`). The color screen also says *Can you make it to the Red Castle?* Choosing a color starts Phase 1 right away. There are no other options, instructions or phase selection.
+- Every new game and every restart begins at Phase 1.
+- Game Over also has a **Title screen** button that goes back to the loading screen and keeps your color.
+- *(Developer note, not shown in the game:)* there is a hidden shortcut on the loading screen. It is set by `SECRET_SEQUENCE` / `SECRET_PHASE` in the source.
+  - The first time, it goes to the color screen, and the color you pick starts that phase.
+  - Once you have a color, it starts that phase straight away.
+  - It only lasts for that game, and nothing is saved. Higher phases have to be earned.
 - The Game Over screen shows the Game Over artwork and one of ten sayings, which rotates every 3 s and never repeats back to back. It also shows your score and the phase you reached. While you spectate, the sayings rotate under the board.
 - The Game Over screen **PLAY AGAIN** restarts at Phase 1 with the same color, and **Change color** goes back to the color screen.
 

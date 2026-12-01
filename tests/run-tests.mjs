@@ -872,7 +872,9 @@ console.log('\nArtwork, screens, sayings & the Red Castle');
   check('loading screen shows the supplied artwork full-screen', ld.screen === 'loading' && /Loading%20Screen\.svg$/.test(ld.src) && ld.w > 0 && ld.full && ld.level === 'loading', ld);
   const lm0 = await lp.evaluate(() => ({ ev: G.debug.AudioMgr.musicEvents, st: G.debug.AudioMgr.musicState() }));
   await lp.waitForTimeout(3300);
-  check('loading screen moves on to color selection by itself', (await lp.evaluate(() => G.debug.screen)) === 'select');
+  check('loading screen waits for the player', (await lp.evaluate(() => G.debug.screen)) === 'loading');
+  await lp.keyboard.press('Enter');
+  check('Enter on the loading screen starts the journey (color selection)', (await lp.evaluate(() => G.debug.screen)) === 'select');
   const lm1 = await lp.evaluate(() => ({ ev: G.debug.AudioMgr.musicEvents, st: G.debug.AudioMgr.musicState(), level: G.debug.musicLevel }));
   check('Ode to Joy plays once for loading + color selection (not restarted)', lm0.ev === 1 && lm0.st === 'playing' && lm1.ev === 1 && lm1.level === 'select', { lm0, lm1 });
   check('no runtime errors (loading)', lerr.length === 0, lerr);
@@ -972,6 +974,69 @@ console.log('\nArtwork, screens, sayings & the Red Castle');
   await ctx.close();
 }
 
+
+// ---------------------------------------------------------------------------
+console.log('\nSecret shortcut');
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage(); const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+  const fresh = async () => { await page.goto(loadingUrl); await page.waitForTimeout(400); };
+  const st = () => page.evaluate(() => ({ screen: G.debug.screen, state: G.debug.state, round: G.debug.round, armed: G.debug.secretArmed, prog: G.debug.secretProgress }));
+
+  // NumpadEnter ("Return") also starts normally, at Phase 1
+  await fresh(); await page.keyboard.press('NumpadEnter'); await page.click('.ag-pick[data-color="green"]');
+  check('Return also starts normally (color -> Phase 1)', (await st()).round === 1);
+
+  // the code on the first visit: arms Phase 10, the color pick starts it
+  await fresh();
+  const hidden = await page.evaluate(() => document.body.innerText);
+  check('the code is not shown anywhere', !/↑|↓|←|→|cheat|secret|konami/i.test(hidden), hidden.slice(0, 120));
+  for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(k);
+  const a = await st();
+  check('↑ ↓ ← → on the loading screen goes straight to color choice (no Enter)', a.screen === 'select' && a.armed, a);
+  const scrollY = await page.evaluate(() => scrollY);
+  await page.click('.ag-pick[data-color="yellow"]');
+  const p10 = await page.evaluate(() => { const d = G.debug; return { round: d.round, state: d.state, castle: Array.from(d.OBSTACLE).every((v, i) => v === d.CASTLE_MASK[i]), gw: d.powerAvailable, lives: d.snakes.map((s) => s.lives), lens: d.snakes.map((s) => s.body.length), score: d.totalScore, spores: d.phaseSpores, tick: d.tickMs, wantTick: d.roundSettings(10).tickMs, bombs: d.settings.bombs.enabled, ai: d.settings.aiLevel, wantAi: d.roundSettings(10).aiLevel, color: d.snakes.find((s) => s.isHuman).color, music: d.AudioMgr.musicState(), level: d.musicLevel, can: d.canAdvance() }; });
+  check('picking a color starts Phase 10 (Red Castle, golden-white mushroom)', p10.round === 10 && p10.state === 'countdown' && p10.castle && p10.gw && p10.color === 'yellow', p10);
+  check('Phase 10 starts fresh: 4 lives each, start length, score 0', p10.lives.every((l) => l === 4) && p10.lens.every((l) => l === 3) && p10.score === 0 && p10.spores === 0, p10);
+  check('Phase 10 uses the real Phase 10 difficulty, speed and Boredom', p10.tick === p10.wantTick && p10.ai === p10.wantAi && p10.bombs && !p10.can, p10);
+  check('Ode to Joy restarts once for Phase 10 at gameplay volume', p10.music === 'playing' && p10.level === 'playing', p10);
+  check('arrow keys do not scroll the page during the code', scrollY === 0, scrollY);
+
+  // not during gameplay
+  await page.waitForTimeout(3300);
+  for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(k);
+  check('the code does nothing during gameplay', (await st()).round === 10 && (await st()).state === 'playing');
+
+  // Game Over clears it; PLAY AGAIN is Phase 1; Title screen lets you enter it again (immediately, same color)
+  await page.evaluate(() => { const d = G.debug; const y = d.snakes[2]; y.lives = 1; y.invMs = 0; y.immuneMs = 0; d.setBody(y, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); });
+  const go = await page.evaluate(() => ({ screen: G.debug.screen, quote: !!document.querySelector('.ag-overlay.ag-show .ag-quote'), title: !!document.querySelector('.ag-overlay.ag-show [data-act="title"]') }));
+  check('normal Game Over screen (with sayings and a Title screen button)', go.screen === 'out' && go.quote && go.title, go);
+  for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(k);
+  check('the code does nothing on the Game Over screen', (await st()).screen === 'out');
+  await page.click('.ag-overlay.ag-show [data-act="newgame"]');
+  check('PLAY AGAIN after a shortcut game starts at Phase 1', (await st()).round === 1);
+  await page.evaluate(() => { const d = G.debug; d.skipCountdown(); const y = d.snakes[2]; y.lives = 1; y.invMs = 0; y.immuneMs = 0; d.setBody(y, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); });
+  await page.click('.ag-overlay.ag-show [data-act="title"]');
+  check('Title screen returns to the loading screen', (await st()).screen === 'loading');
+  // wrong orders and held keys
+  for (const k of ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']) await page.keyboard.press(k);
+  const wrong = await st();
+  check('a wrong order does not activate it', wrong.screen === 'loading' && wrong.round === 1, wrong);
+  await page.keyboard.down('ArrowUp'); await page.keyboard.down('ArrowUp'); await page.keyboard.down('ArrowUp'); await page.keyboard.up('ArrowUp');
+  await page.keyboard.down('ArrowDown'); await page.keyboard.down('ArrowDown'); await page.keyboard.up('ArrowDown');
+  const held = await st();
+  check('holding a key counts as one press', held.prog === 2 && held.screen === 'loading', held);
+  await page.keyboard.press('KeyX');
+  check('any other key resets the sequence', (await st()).prog === 0);
+  for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(k);
+  const again = await st();
+  check('entered again on the title screen: straight into Phase 10 with the same color', again.round === 10 && again.state === 'countdown' && (await page.evaluate(() => G.debug.snakes.find((s) => s.isHuman).color)) === 'yellow', again);
+  await page.reload(); await page.waitForTimeout(400);
+  check('nothing is remembered after a reload', (await st()).screen === 'loading' && !(await st()).armed);
+  check('no runtime errors (secret shortcut)', errors.length === 0, errors);
+  await ctx.close();
+}
 // ---------------------------------------------------------------------------
 console.log('\nAudio');
 {

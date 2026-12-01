@@ -53,5 +53,10 @@
     "version": 11,
     "date": "2026-12-01",
     "notes": "Ode to Joy plays once per phase start, loading and Game Over (no more looping)"
+  },
+  {
+    "version": 12,
+    "date": "2026-12-01",
+    "notes": "Loading screen waits for Enter; Title screen button on Game Over; a little something hidden"
   }
 ]
