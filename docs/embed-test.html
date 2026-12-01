@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Embed test</title>
+<style>
+  body { font-family: Georgia, serif; max-width: 1000px; margin: 40px auto; padding: 0 16px; color: #222; background: #f6f3ee; }
+  p { line-height: 1.6; }
+</style>
+</head>
+<body>
+<h1>Host page heading</h1>
+<p>This page simulates a website. The game below lives in its own container and should not change this page's fonts, colors or layout. Arrow keys only steer the game after you click into it; clicking outside pauses it.</p>
+
+<!-- ===== Embed snippet (same as in the README) ===== -->
+<div data-arena-game style="width:100%;max-width:1000px;margin:0 auto;"></div>
+<script src="arena-game.js"></script>
+<!-- ================================================ -->
+
+<p>More host page content below the game. Scroll with arrow keys works normally when the game isn't active.</p>
+<p style="height:800px"></p>
+</body>
+</html>
