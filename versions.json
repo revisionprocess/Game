@@ -43,5 +43,10 @@
     "version": 9,
     "date": "2026-12-01",
     "notes": "Free shots that sever bodies, opponent lives in the top bar, permanent eliminations, win a phase by goal or by eliminating everyone, color-to-play home screen"
+  },
+  {
+    "version": 10,
+    "date": "2026-12-01",
+    "notes": "Custom artwork, loading & Game Over screens, sayings, the Red Castle (Phase 10), Ode to Joy and sound effects"
   }
 ]

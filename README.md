@@ -10,6 +10,7 @@ A rebuild of *MushMash: Roots*: a four-player, snake-style survival arena game. 
 | `docs/arena-game.js` | **Embeddable script** for Squarespace, Shopify or any site. |
 | `docs/embed-test.html` | Example host page showing the embed inside other content. |
 | `src/arena-game.js` | Source. Edit this one, then run the build. |
+| `assets/` | The supplied artwork and audio, unchanged (6 folders). The build publishes them to `docs/assets/`. |
 | `tools/build.mjs` | Build: `node tools/build.mjs` regenerates everything in `docs/`. |
 | `tests/run-tests.mjs` | Automated gameplay, mobile and embed tests: `node tests/run-tests.mjs` (needs Playwright). |
 
@@ -43,10 +44,44 @@ Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 - **Desktop:** Arrow keys or WASD to steer, including turning straight around. **Space** uses power-ups (see below). Without one it does nothing. **ENTER** moves to the next phase once you've reached the goal. **Z** (or P / Esc), or the PAUSE button under the arena, pauses and resumes. 1–4 picks a color.
 - **Touch** (switches on automatically): a D-pad for the left thumb (or swipe the arena) and an **ACTION** button for the right thumb (same as Space). To move on, tap the bouncing **PHASE COMPLETE** banner or the **NEXT PHASE ▸** button under the arena.
 
+## Artwork & audio (assets/)
+
+**Folders**
+
+| Folder | Used for |
+|---|---|
+| `01 - Characters` | Red / Yellow / Blue / Green heads: in-game heads, color picker, HUD |
+| `02 - Mushroom Power-Ups` | A–D power-ups on the board and in the inventory |
+| `03 - Screens` | Loading screen (shown first; moves on after 3.5 s or on any tap/key) and Game Over screen |
+| `04 - Background Music` | Ode to Joy, one continuous loop for the whole session |
+| `05 - Power-up Sound Effects` | A–D sounds: on pickup and on use. C also plays on every shot fired |
+| `06 - Spore Collection Sound Effects` | Played for each of your own-color spores |
+
+- **Golden-white mushroom:** the build generates `docs/assets/generated/golden-white-mushroom.svg` from A.svg, with the letter removed and the cap tinted. The original file isn't changed.
+- **"(insert quote)" placeholder:** on the Game Over artwork it is covered by the rotating sayings. The source file isn't edited.
+
+**Music volume by screen** (`AUDIO_CFG.musicVolume`):
+
+| Screen | Volume |
+|---|---|
+| Loading | 70% |
+| Color select | 70% |
+| Playing | 25% |
+| Paused | 25% |
+| Spectating | 40% |
+| Game Over | 70% |
+
+- Changes fade over 0.9 s.
+- On a web server the music loops seamlessly inside its leading and trailing silence. Opened straight from disk, it uses a simpler fallback.
+- Browsers block sound until the first tap or key press, so it starts then.
+
+**Audio buttons** (bottom left, next to Pause): ♪ music and 🔊 sound effects switch on and off independently. The choice is saved in the browser.
+
 ## Starting a game
-**Open the game → choose a color → play.** Choosing a color starts Phase 1 right away. There are no other options, instructions or phase selection.
+**Loading screen → choose a color → play.** The color screen also says *Can you make it to the Red Castle?* Choosing a color starts Phase 1 right away. There are no other options, instructions or phase selection.
 - Every new game and every restart begins at Phase 1. Higher phases have to be earned.
-- The Game Over screen shows your score and the phase you reached. **PLAY AGAIN** restarts at Phase 1 with the same color, and **Change color** goes back to the color screen.
+- The Game Over screen shows the Game Over artwork and one of ten sayings, which rotates every 3 s and never repeats back to back. It also shows your score and the phase you reached. While you spectate, the sayings rotate under the board.
+- The Game Over screen **PLAY AGAIN** restarts at Phase 1 with the same color, and **Change color** goes back to the color screen.
 
 ## Phases & scoring
 There are exactly 10 phases. Each one has its own spore goal, and its counter starts at 0:
@@ -77,7 +112,8 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
   - starts a **fresh battle**: all four players go back to their home corners at starting length (3) with full lives (4), and active bombs and shots clear
   - keeps your total score
   - raises the difficulty
-- **Phase 10 is the final, endless phase.** A one-time **FINAL PHASE / SURVIVE AS LONG AS YOU CAN** message appears, and Boredom and rivals keep intensifying every 45 s. There is no Phase 11.
+- **Phase 10 is the final, endless phase, and it's set in the Red Castle.** The center ring becomes a red castle with three nested walls and openings that alternate between bottom, top and bottom. That makes a winding route with 2-cell corridors into a chamber holding the **golden-white mushroom** (+3 length, +10 points, respawns like the moon).
+- Phase 10 also A one-time **FINAL PHASE / SURVIVE AS LONG AS YOU CAN** message appears, and Boredom and rivals keep intensifying every 45 s. There is no Phase 11.
 - What each phase introduces:
   - Phase 1: no ring, passive rivals.
   - Phase 2: the stone ring rises.
@@ -126,6 +162,9 @@ Every balance value is in the **`BALANCE`** block near the top of `src/arena-gam
 | Boredom | the `bomb.*` group |
 | Power-ups | `moon.*`; `powerups.*` (`intervalMs`, `lifetimeMs`, `maxOnBoard`, `weights`, `inventoryMax`); `abilities.A/B/C/D` (durations, bomb radius and countdown, `speedFactor`, `costsSegment`, `cooldownMs`), `abilities.activationLockMs`; `hearts.*` |
 | Look | `headScale` |
+| Assets & castle | `ASSET_FILES` (file mapping), `GAMEOVER_QUOTE_BOX`, `LOADING_MS`, `CASTLE` (wall rectangles and openings), `BALANCE.goldenWhite` (growth, points, respawn) |
+| Audio | `AUDIO_CFG` (music volume per screen, fade time, loop points, effect volumes, max overlapping voices, preferences key) |
+| Sayings | `WISDOM` (the list), `WISDOM_ROTATE_MS`, `WISDOM_FADE_MS` |
 
 `roundSettings(phase)` turns these values into one phase's settings. Both natural progression and a chosen starting phase use it.
 

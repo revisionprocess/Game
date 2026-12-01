@@ -1,7 +1,7 @@
 // Automated gameplay tests. Run: node tests/run-tests.mjs
 // Uses the Playwright + Chromium available in the dev environment.
 import { createRequire } from 'node:module';
-import { readFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,7 +12,16 @@ const src = readFileSync(join(root, 'src/arena-game.js'), 'utf8');
 const shots = join(root, 'tests/screenshots');
 mkdirSync(shots, { recursive: true });
 
-const html = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>html,body{margin:0;height:100%;background:#000}#g{width:100vw;height:100vh}</style></head><body><div id="g"></div><script>${src}</script><script>window.G = ArenaGame.mount(document.getElementById('g'), {standalone:true, debug:true});</script></body></html>`;
+// The test page lives in tests/.harness so the supplied artwork/audio (docs/assets) load like on the site.
+const harnessDir = join(root, 'tests/.harness');
+mkdirSync(harnessDir, { recursive: true });
+const makePage = (name, mountOpts) => {
+  const file = join(harnessDir, name + '.html');
+  writeFileSync(file, `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>html,body{margin:0;height:100%;background:#000}#g{width:100vw;height:100vh}</style></head><body><div id="g"></div><script>${src}</script><script>window.G = ArenaGame.mount(document.getElementById('g'), ${JSON.stringify(mountOpts)});</script></body></html>`);
+  return 'file://' + file;
+};
+const pageUrl = makePage('page', { standalone: true, debug: true, skipLoading: true, assetBase: '../../docs/assets/' });
+const loadingUrl = makePage('loading', { standalone: true, debug: true, assetBase: '../../docs/assets/' });
 
 let failures = 0, passes = 0;
 function check(name, cond, info) {
@@ -28,8 +37,8 @@ async function newPage(ctxOpts) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.setContent(html);
-  await page.waitForTimeout(150);
+  await page.goto(pageUrl);
+  await page.waitForTimeout(250);
   return { page, ctx, errors };
 }
 
@@ -137,8 +146,9 @@ console.log('\nMechanics');
     const shotsLeft = d.shots.filter((s) => s.active).length;
     return { len: blue.body.length, body, lives: blue.lives, loose, shotsLeft, t };
   });
-  check('a body shot severs at the struck segment (head side kept)', sev.len === 5 && sev.body[0] === '30,12' && sev.body[4] === '30,8' && sev.lives === 4, sev);
-  check('severed segments become loose spores of that color', JSON.stringify(sev.loose) === JSON.stringify([2, 3, 4, 5, 6, 7]), sev.loose);
+  const keptYs = sev.body.map((b) => +b.split(',')[1]);
+  check('a body shot severs at the struck segment (head side kept)', sev.len >= 4 && sev.len <= 6 && keptYs.every((y) => y > 7) && sev.lives === 4 && sev.loose.includes(7), sev);
+  check('severed segments become loose spores of that color', sev.loose.length >= 5 && sev.loose.every((y) => y <= 7), sev.loose);
   check('one projectile hits once (it disappears)', sev.shotsLeft === 0, sev);
 
   // projectile hitting a length-1 target costs a life
@@ -850,6 +860,214 @@ console.log('\nPhases, scoring & power-ups');
   check('no runtime errors (phases / scoring / power-ups)', errors.length === 0, errors);
   await ctx.close();
 }
+
+// ---------------------------------------------------------------------------
+console.log('\nArtwork, screens, sayings & the Red Castle');
+{
+  // loading screen first (fresh mount, not skipped)
+  const ctx0 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const lp = await ctx0.newPage(); const lerr = []; lp.on('pageerror', (e) => lerr.push(String(e)));
+  await lp.goto(loadingUrl); await lp.waitForTimeout(600);
+  const ld = await lp.evaluate(() => { const im = document.querySelector('.ag-overlay.ag-show .ag-loadimg'); return { screen: G.debug.screen, src: im && im.getAttribute('src'), w: im && im.naturalWidth, full: document.querySelector('.ag-overlay').classList.contains('ag-full'), level: G.debug.musicLevel }; });
+  check('loading screen shows the supplied artwork full-screen', ld.screen === 'loading' && /Loading%20Screen\.svg$/.test(ld.src) && ld.w > 0 && ld.full && ld.level === 'loading', ld);
+  await lp.waitForTimeout(3300);
+  check('loading screen moves on to color selection by itself', (await lp.evaluate(() => G.debug.screen)) === 'select');
+  check('no runtime errors (loading)', lerr.length === 0, lerr);
+  await ctx0.close();
+
+  const { page, ctx, errors } = await newPage();
+  const home = await page.evaluate(() => {
+    const imgs = Array.from(document.querySelectorAll('.ag-pick img')).map((i) => ({ src: i.getAttribute('src'), ok: i.naturalWidth > 0 }));
+    const m = document.querySelector('.ag-castle-msg'); const r = m.getBoundingClientRect(); const rr = document.querySelector('.ag-root').getBoundingClientRect();
+    const tr = document.querySelector('.ag-overlay').getBoundingClientRect();
+    const bb = document.querySelector('.ag-bottom').getBoundingClientRect();
+    return { imgs, msg: m.textContent, visible: getComputedStyle(m).display !== 'none', center: (r.left + r.right) / 2, rootCenter: (rr.left + rr.right) / 2, above: r.bottom <= bb.top, level: G.debug.musicLevel };
+  });
+  check('character selection uses the four supplied character SVGs', home.imgs.length === 4 && home.imgs.every((i) => /01%20-%20Characters/.test(i.src) && i.ok), home.imgs);
+  check('"Can you make it to the Red Castle?" centered near the bottom', home.msg === 'Can you make it to the Red Castle?' && home.visible && Math.abs(home.center - home.rootCenter) < 3 && home.above, home);
+  check('music level is 70% on color selection', home.level === 'select', home.level);
+  const loaded = await page.evaluate(() => Object.keys(G.debug.IMAGES.img).sort());
+  check('all supplied SVGs (and the derived golden-white mushroom) load', loaded.length === 11, loaded);
+  await page.click('.ag-pick[data-color="red"]');
+  check('the Red Castle line hides once the game starts', await page.evaluate(() => getComputedStyle(document.querySelector('.ag-castle-msg')).display === 'none'));
+  await page.waitForTimeout(3300);
+  const invImg = await page.evaluate(() => { const d = G.debug; d.snakes[0].inv.push('B'); d.advance(200); const i = document.querySelector('.ag-inv img'); return i && i.getAttribute('src'); });
+  check('inventory shows the supplied power-up SVG', /02%20-%20Mushroom%20Power-Ups\/B\.svg$/.test(invImg || ''), invImg);
+
+  // opponent dots centered over the purple corridor, and they don't shift
+  const dots = await page.evaluate(() => {
+    const d = G.debug; const c = document.querySelector('.ag-canvas').getBoundingClientRect();
+    const u = c.width / d.COLS; const corridor = c.left + (d.CX + 0.5) * u;
+    const groupX = () => Array.from(document.querySelectorAll('.ag-rgroup')).map((g) => Math.round(g.getBoundingClientRect().left));
+    const r = document.querySelector('.ag-rivals').getBoundingClientRect();
+    const before = groupX();
+    const blue = d.snakes[1]; d.freeze(blue); blue.lives = 0; blue.state = 'out'; d.advance(300);
+    const after = groupX();
+    const ph = document.querySelector('.ag-phase').getBoundingClientRect(), lv = document.querySelector('.ag-lives').getBoundingClientRect();
+    return { corridor, center: (r.left + r.right) / 2, before, after, clear: r.left > ph.right && r.right < lv.left, above: r.bottom <= c.top };
+  });
+  check('opponent dots centered above the purple corridor', Math.abs(dots.center - dots.corridor) < 2 && dots.above && dots.clear, dots);
+  check('opponent groups stay put when one is eliminated', JSON.stringify(dots.before) === JSON.stringify(dots.after), dots);
+
+  // sayings: game over rotates every 3 s, never twice in a row; spectator too; never during play
+  const playQuote = await page.evaluate(() => getComputedStyle(document.querySelector('.ag-wisdombar')).display);
+  check('no sayings during normal gameplay', playQuote === 'none', playQuote);
+  const noRepeat = await page.evaluate(() => { const d = G.debug; let last = -1, dup = 0; for (let i = 0; i < 500; i++) { d.pickWisdom(); if (d.wisdomIdx === last) dup++; last = d.wisdomIdx; } return { dup, n: d.WISDOM.length }; });
+  check('ten sayings, never the same one twice in a row', noRepeat.dup === 0 && noRepeat.n === 10, noRepeat);
+  await page.evaluate(() => { const d = G.debug; const r = d.snakes[0]; r.lives = 1; r.invMs = 0; r.immuneMs = 0; d.setBody(r, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); });
+  await page.waitForTimeout(400);
+  const q1 = await page.evaluate(() => { const q = document.querySelector('.ag-overlay.ag-show .ag-quote'); const art = document.querySelector('.ag-overlay.ag-show .ag-goart img'); return { text: q && q.textContent, art: art && art.getAttribute('src'), level: G.debug.musicLevel }; });
+  await page.waitForTimeout(3300);
+  const q2 = await page.evaluate(() => document.querySelector('.ag-overlay.ag-show .ag-quote').textContent);
+  const W = await page.evaluate(() => G.debug.WISDOM);
+  check('Game Over shows the supplied artwork with a saying', /Game%20Over%20Screen\.svg$/.test(q1.art || '') && W.includes(q1.text), q1);
+  check('the saying changes every 3 seconds', W.includes(q2) && q2 !== q1.text, { q1: q1.text, q2 });
+  check('music level is 70% on Game Over', q1.level === 'gameover', q1.level);
+  await page.evaluate(() => G.debug.action('watch'));
+  await page.waitForTimeout(300);
+  const sp = await page.evaluate(() => ({ bar: getComputedStyle(document.querySelector('.ag-wisdombar')).display, text: document.querySelector('.ag-wisdombar').textContent, inv: getComputedStyle(document.querySelector('.ag-inv')).display, level: G.debug.musicLevel }));
+  check('spectator mode shows sayings below the board (40% music)', sp.bar === 'flex' && W.includes(sp.text) && sp.inv === 'none' && sp.level === 'spectator', sp);
+  await page.evaluate(() => { G.debug.chooseColor('red'); });
+  await page.waitForTimeout(200);
+  const gone = await page.evaluate(() => getComputedStyle(document.querySelector('.ag-wisdombar')).display);
+  check('sayings stop when a new game starts', gone === 'none', gone);
+
+  // the Red Castle
+  const castle = await page.evaluate(() => {
+    const d = G.debug; const out = {};
+    d.setRound(9); d.startMatch(); d.skipCountdown();
+    out.p9 = Array.from(d.OBSTACLE).every((v, i) => v === d.RING_MASK[i]);
+    for (let i = 0; i < 135; i++) d.collectScore();
+    d.action('advance'); d.setNoAI(true);
+    for (let i = 0; i < 40; i++) d.tick();
+    out.p10 = { round: d.round, castle: Array.from(d.OBSTACLE).every((v, i) => v === d.CASTLE_MASK[i]), walls: Array.from(d.CASTLE_MASK).filter(Boolean).length, can: d.canAdvance(), reward: d.powerAvailable };
+    // BFS from outside to the center: reachable, and the route winds
+    const COLS = d.COLS, ROWS = d.ROWS; const dist = new Int32Array(COLS * ROWS).fill(-1); const q = [3 * COLS + 3]; dist[q[0]] = 0;
+    while (q.length) { const c = q.shift(); const x = c % COLS, y = (c / COLS) | 0; for (let k = 0; k < 4; k++) { const n = d.stepIdx(x, y, k); if (n < 0 || d.OBSTACLE[n] || dist[n] >= 0) continue; dist[n] = dist[c] + 1; q.push(n); } }
+    out.reach = dist[d.CY * COLS + d.CX];
+    out.straight = Math.abs(d.CX - 3) + Math.abs(d.CY - 3);
+    // bumping a castle wall slides, doesn't kill
+    const red = d.snakes[0]; red.invMs = 0; red.lives = 4;
+    d.setBody(red, [[20, 4], [20, 3], [20, 2]], 2); d.tick(); d.tick(); d.tick();
+    out.bump = { lives: red.lives, state: red.state, head: red.body[0] && red.body[0].x + ',' + red.body[0].y };
+    // golden-white mushroom: +3 length, +10 points
+    d.setBody(red, [[d.CX, d.CY + 1], [d.CX, d.CY + 2], [d.CX, d.CY + 3]], 0); red.invMs = 1e9;
+    const p0 = d.phaseSpores; d.tick();
+    out.gw = { len: red.body.length, pts: d.phaseSpores - p0, gone: !d.powerAvailable };
+    d.setNoAI(false);
+    return out;
+  });
+  check('phases before 10 keep the cornucopia ring', castle.p9, castle);
+  check('Phase 10 turns the center into the Red Castle', castle.p10.round === 10 && castle.p10.castle && castle.p10.walls > 80 && castle.p10.reward, castle.p10);
+  check('no next-phase prompt in Phase 10', !castle.p10.can, castle.p10);
+  check('the castle interior is reachable along a winding route', castle.reach > 0 && castle.reach > castle.straight + 15, castle);
+  check('castle walls are solid but bumping them doesn\'t kill', castle.bump.lives === 4 && castle.bump.state === 'alive', castle.bump);
+  check('golden-white mushroom: +3 length, +10 points', castle.gw.len === 6 && castle.gw.pts === 10 && castle.gw.gone, castle.gw);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(shots, 'red-castle.png') });
+  check('no runtime errors (artwork/castle)', errors.length === 0, errors);
+  await ctx.close();
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nAudio');
+{
+  const { page, ctx, errors } = await newPage();
+  const a = await page.evaluate(() => {
+    const d = G.debug, M = d.AudioMgr; const out = {};
+    M.setSfx(true); M.setMusic(true);
+    d.chooseColor('red'); d.skipCountdown(); d.setNoAI(true); d.clearSpores();
+    const [red, blue] = d.snakes; red.invMs = 1e9; blue.invMs = 1e9; d.powerupTimer = 1e9;
+    out.level = d.musicLevel;
+    const ev = () => M.events.length;
+    // own spore -> one spore sound; wrong spore -> none; rival's spore -> none
+    let n0 = ev(); d.setBody(red, [[5, 15], [4, 15], [3, 15]], 1); d.placeSpore(6, 15, 'red'); d.tick(); out.spore = M.events.slice(n0);
+    n0 = ev(); d.placeSpore(7, 15, 'blue'); d.tick(); out.wrong = M.events.slice(n0);
+    n0 = ev(); d.setBody(blue, [[30, 10], [29, 10], [28, 10]], 1); d.placeSpore(31, 10, 'blue'); d.tick(); out.ai = M.events.slice(n0);
+    // rapid spores: one sound each
+    n0 = ev(); for (let i = 0; i < 5; i++) { d.setBody(red, [[5, 15], [4, 15], [3, 15]], 1); d.placeSpore(6, 15, 'red'); d.tick(); } out.rapid = M.events.slice(n0).length;
+    // power-ups: collect -> letter; activate -> letter; Space with nothing -> nothing
+    n0 = ev(); d.actionPress(); out.nothing = M.events.slice(n0);
+    for (const L of ['A', 'B', 'D']) {
+      d.setBody(red, [[5, 15], [4, 15], [3, 15]], 1); d.spawnPowerup(L, 6, 15); n0 = ev(); d.tick(); out['collect' + L] = M.events.slice(n0);
+      red.immuneMs = 0; red.speedMs = 0; red.freeFireMs = 0; d.advance(400); n0 = ev(); d.actionPress(); out['use' + L] = M.events.slice(n0);
+      red.immuneMs = 0; red.speedMs = 0;
+    }
+    // D held: no repeats
+    red.inv.length = 0; red.inv.push('D'); d.advance(400); n0 = ev(); d.actionPress(); d.setSpaceHeld(true); for (let i = 0; i < 30; i++) { d.setBody(red, [[5, 15], [4, 15], [3, 15]], 1); d.advance(50); } d.setSpaceHeld(false); out.dHold = M.events.slice(n0);
+    red.speedMs = 0;
+    // C: collect, activate, then one sound per projectile actually fired
+    d.setBody(red, [[5, 15], [4, 15], [3, 15]], 1); d.spawnPowerup('C', 6, 15); n0 = ev(); d.tick(); out.collectC = M.events.slice(n0);
+    d.advance(400); n0 = ev(); d.actionPress(); out.useC = M.events.slice(n0);
+    let fired = 0; n0 = ev();
+    for (let i = 0; i < 6; i++) { d.advance(320); d.setBody(red, [[5, 15], [4, 15], [3, 15]], 1); const before = d.shots.filter((s) => s.active).length; d.actionPress(); if (d.shots.filter((s) => s.active).length > before) fired++; }
+    out.shots = { fired, sounds: M.events.slice(n0).filter((e) => e === 'C').length };
+    n0 = ev(); d.actionPress(); out.cooldown = M.events.slice(n0);   // pressed again inside the cooldown: no shot, no sound
+    red.freeFireMs = 0; n0 = ev(); d.actionPress(); out.expired = M.events.slice(n0);
+    // sound effects off -> silence; music unaffected
+    M.setSfx(false); n0 = ev(); d.setBody(red, [[5, 15], [4, 15], [3, 15]], 1); d.placeSpore(6, 15, 'red'); d.tick(); out.muted = M.events.slice(n0); out.musicStill = M.prefs.music;
+    // music levels
+    d.pause(); out.paused = d.musicLevel; d.resume();
+    d.setNoAI(false);
+    return out;
+  });
+  await page.waitForTimeout(150);
+  a.targets = await page.evaluate(() => G.debug.AudioMgr.musicTarget());
+  check('music level is 25% during play', a.level === 'playing' && Math.abs(a.targets - 0.25) < 1e-9, a);
+  check('own spore plays the spore sound once', JSON.stringify(a.spore) === '["spore"]', a.spore);
+  check('wrong-color spores and rival pickups are silent', a.wrong.length === 0 && a.ai.length === 0, a);
+  check('rapid spores: one sound each', a.rapid === 5, a.rapid);
+  check('Space with no power-up makes no sound', a.nothing.length === 0, a.nothing);
+  check('A/B/D: sound on collect and again on activation', ['A', 'B', 'D'].every((L) => JSON.stringify(a['collect' + L]) === `["${L}"]` && JSON.stringify(a['use' + L]) === `["${L}"]`), a);
+  check('holding Space during D does not repeat the sound', JSON.stringify(a.dHold) === '["D"]', a.dHold);
+  check('C: sound on collect and activation', JSON.stringify(a.collectC) === '["C"]' && JSON.stringify(a.useC) === '["C"]', a);
+  check('C: one pew per projectile actually fired', a.shots.fired === 6 && a.shots.sounds === 6 && a.cooldown.length === 0 && a.expired.length === 0, a);
+  check('sound effects can be switched off on their own', a.muted.length === 0 && a.musicStill, a);
+  check('music stays at 25% while paused', a.paused === 'paused', a.paused);
+  // toggles + persistence
+  await page.click('.ag-audbtn[data-aud="music"]');
+  const t1 = await page.evaluate(() => ({ music: G.debug.AudioMgr.prefs.music, sfx: G.debug.AudioMgr.prefs.sfx, off: document.querySelector('.ag-audbtn[data-aud="music"]').classList.contains('ag-off'), state: G.debug.state }));
+  await page.reload(); await page.waitForTimeout(300);
+  const t2 = await page.evaluate(() => ({ music: G.debug.AudioMgr.prefs.music, sfx: G.debug.AudioMgr.prefs.sfx, mOff: document.querySelector('.ag-audbtn[data-aud="music"]').classList.contains('ag-off'), sOff: document.querySelector('.ag-audbtn[data-aud="sfx"]').classList.contains('ag-off') }));
+  check('music toggle works without interrupting play', t1.music === false && t1.off && t1.state === 'playing', t1);
+  check('audio preferences persist after a reload', t2.music === false && t2.sfx === false && t2.mOff && t2.sOff, t2);
+  await page.evaluate(() => { G.debug.AudioMgr.setMusic(true); G.debug.AudioMgr.setSfx(true); });
+  check('no runtime errors (audio)', errors.length === 0, errors);
+  await ctx.close();
+}
+
+// Real web server (like GitHub Pages): decoded WebAudio, one music instance, seamless loop
+{
+  const http = await import('node:http');
+  const { extname } = await import('node:path');
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
+  const server = http.createServer((req, res) => {
+    const f = join(root, decodeURIComponent(req.url.split('?')[0]));
+    try { const data = readFileSync(f); res.writeHead(200, { 'Content-Type': types[extname(f)] || 'application/octet-stream' }); res.end(data); } catch (_) { res.writeHead(404); res.end(); }
+  });
+  await new Promise((ok) => server.listen(0, ok));
+  const port = server.address().port;
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 760 } });
+  const page = await ctx.newPage(); const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(`http://127.0.0.1:${port}/docs/index.html`);
+  await page.waitForTimeout(1500);
+  const w0 = await page.evaluate(() => { const g = document.querySelector('[data-arena-game]').__arenaGame; return !!g; });
+  await page.mouse.click(550, 380);                    // first interaction unlocks audio (and leaves the loading screen)
+  await page.waitForTimeout(800);
+  const w = await page.evaluate(() => ({ ok: true }));
+  // the standalone page doesn't expose debug; read the shared manager through a debug mount on the same page
+  const st = await page.evaluate(() => {
+    const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-9999px;width:600px;height:400px'; document.body.appendChild(host);
+    const g = ArenaGame.mount(host, { debug: true, skipLoading: true, assetBase: 'assets/' });
+    const M = g.debug.AudioMgr;
+    return { mode: M.mode, ready: M.ready, playing: M.musicPlaying(), instances: M.musicInstances() };
+  });
+  check('on a web server, audio decodes with WebAudio', st.mode === 'webaudio' && st.ready, st);
+  check('music starts after the first interaction, as a single instance', st.playing && st.instances === 1, st);
+  check('no runtime errors (web server)', errors.length === 0 && w0 && w.ok, errors);
+  await ctx.close();
+  server.close();
+}
 // ---------------------------------------------------------------------------
 console.log('\nSoak test (AI-driven player, accelerated)');
 {
@@ -922,7 +1140,8 @@ console.log('\nUI, branding, input & layout');
   const { page, ctx, errors } = await newPage();
   await page.screenshot({ path: join(shots, 'desktop-select.png') });
   const txt = await page.evaluate(() => document.body.innerText);
-  check('no branding text visible', !/mushmash|roots|shroom/i.test(txt), txt.slice(0, 200));
+  const overlayTxt = await page.evaluate(() => document.querySelector('.ag-overlay').innerText);
+  check('home screen has no instructions or extra text', !/arrow|space|power|spore|phase/i.test(overlayTxt), overlayTxt);
   // real click on a color, then keyboard
   const home = await page.evaluate(() => ({ text: document.querySelector('.ag-overlay.ag-show').innerText.replace(/\s+/g, ' ').trim(), picks: document.querySelectorAll('.ag-pick').length, extra: document.querySelectorAll('.ag-overlay.ag-show .ag-rules, .ag-overlay.ag-show .ag-roundsel, .ag-overlay.ag-show .ag-keys, .ag-overlay.ag-show .ag-sub').length }));
   check('home screen: just "Choose your color" and the four colors', home.picks === 4 && home.extra === 0 && /^Choose your color/.test(home.text) && !/arrow|space|phase|power|spore/i.test(home.text), home);

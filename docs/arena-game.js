@@ -130,6 +130,8 @@
 
     // --- Full Moon (center growth) ---
     moon: { growth: 3, respawnMs: 20000 },
+    // --- Phase 10: the golden-white mushroom replaces the moon inside the Red Castle ---
+    goldenWhite: { growth: 3, points: 10, respawnMs: 20000 },
 
     // --- Power-up mushrooms (white & gold, lettered). Collected into the inventory, used with Space. ---
     powerups: {
@@ -184,7 +186,8 @@
       Math.ceil(bombs.radius + 1) * tickMs + BB.escapeMarginMs));
     return {
       round: r, phase: r, ai, aiLevel: t, tickMs, bombs, eff,
-      ring: r >= B.ringFromPhase,
+      ring: r >= B.ringFromPhase && r < B.finalPhase,
+      castle: r >= B.finalPhase,
       goal: phaseGoal(r),
       powerupIntervalMs: B.powerups.intervalMs
     };
@@ -207,6 +210,30 @@
   const CENTER_IDX = CY * COLS + CX;
   // Cells in the middle of each ring opening; used to steer bounces toward a gap.
   const GAP_POINTS = [[CX, CY - 5], [CX + 5, CY], [CX, CY + 5], [CX - 5, CY]];
+
+  // ---- Phase 10: the Red Castle. Three nested walls with offset openings (2-cell corridors). ----
+  // Entrance at the bottom -> around to the top opening -> around to the bottom opening of the chamber.
+  const CASTLE = {
+    walls: [
+      { x0: 12, y0: 6, x1: 28, y1: 20, gap: { x0: 19, x1: 21, y: 20 } },   // outer wall, entrance at the bottom
+      { x0: 15, y0: 9, x1: 25, y1: 17, gap: { x0: 19, x1: 21, y: 9 } },    // middle wall, opening at the top
+      { x0: 18, y0: 12, x1: 22, y1: 14, gap: { x0: 19, x1: 21, y: 14 } }   // chamber, opening at the bottom
+    ],
+    towers: [[12, 6], [28, 6], [12, 20], [28, 20]]
+  };
+  const CASTLE_MASK = new Uint8Array(N);
+  (function buildCastle() {
+    for (const w of CASTLE.walls) {
+      for (let y = w.y0; y <= w.y1; y++) {
+        for (let x = w.x0; x <= w.x1; x++) {
+          const edge = x === w.x0 || x === w.x1 || y === w.y0 || y === w.y1;
+          const inGap = y === w.gap.y && x >= w.gap.x0 && x <= w.gap.x1;
+          if (edge && !inGap) CASTLE_MASK[y * COLS + x] = 1;
+        }
+      }
+    }
+  })();
+  const CASTLE_GAPS = CASTLE.walls.map((w) => [CX, w.gap.y]);
 
   function isGateColumn(x) { return Math.abs(x - CX) <= GATE_HALF; }
 
@@ -237,14 +264,14 @@
 .ag-root *,.ag-root *::before,.ag-root *::after{box-sizing:border-box;margin:0;padding:0}
 .ag-root.ag-safe{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 .ag-hud,.ag-bottom{display:flex;justify-content:center;padding:0 calc(var(--ag-side) + 6px);background:#121821}
-.ag-hud{flex:0 0 var(--ag-hud);height:var(--ag-hud);border-bottom:1px solid rgba(255,255,255,.08)}
+.ag-hud{flex:0 0 var(--ag-hudh,var(--ag-hud));height:var(--ag-hudh,var(--ag-hud));border-bottom:1px solid rgba(255,255,255,.08)}
 .ag-bottom{flex:0 0 var(--ag-bot);height:var(--ag-bot);border-top:1px solid rgba(255,255,255,.08)}
 .ag-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;width:var(--ag-cw,100%);max-width:100%;height:100%}
 .ag-phase{display:flex;align-items:baseline;gap:8px;line-height:1}
 .ag-phase small,.ag-lives small{font-size:max(10px,calc(var(--ag-hud)*.24));font-weight:900;letter-spacing:.14em;color:rgba(255,255,255,.8)}
 .ag-phase b{font-size:calc(var(--ag-hud)*.6);font-weight:900;color:#ffd23f;font-variant-numeric:tabular-nums}
-.ag-rivals{flex:1 1 auto;display:flex;justify-content:center;gap:max(10px,calc(var(--ag-hud)*.35));min-width:0}
-.ag-rgroup{display:flex;gap:3px;align-items:center;padding:4px 6px;border-radius:999px;background:rgba(255,255,255,.05)}
+.ag-rivals{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;justify-content:center;gap:max(10px,calc(var(--ag-hud)*.35))}
+.ag-rgroup{display:flex;justify-content:center;min-width:calc(4 * max(7px,calc(var(--ag-hud)*.16)) + 3 * 3px + 12px);gap:3px;align-items:center;padding:4px 6px;border-radius:999px;background:rgba(255,255,255,.05)}
 .ag-rgroup i{display:block;width:max(7px,calc(var(--ag-hud)*.16));height:max(7px,calc(var(--ag-hud)*.16));border-radius:50%;background:var(--c);box-shadow:0 0 0 1.5px rgba(0,0,0,.6)}
 .ag-rgroup i.ag-lost{background:transparent;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.18)}
 .ag-rgroup.ag-elim{opacity:.55}
@@ -269,10 +296,22 @@
 .ag-canvas{display:block;border-radius:8px;box-shadow:0 0 0 2px rgba(255,255,255,.08),0 10px 40px rgba(0,0,0,.5)}
 .ag-toast{position:absolute;left:50%;top:14px;transform:translate(-50%,-6px);max-width:86%;padding:6px 14px;border-radius:999px;background:rgba(0,0,0,.72);font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transition:opacity .25s,transform .25s;pointer-events:none}
 .ag-toast.ag-show{opacity:1;transform:translate(-50%,0)}
-.ag-overlay{position:absolute;left:0;right:0;bottom:0;top:var(--ag-hud);display:flex;align-items:center;justify-content:center;padding:12px;background:rgba(6,8,12,.74);opacity:0;visibility:hidden;transition:opacity .25s,visibility 0s linear .25s;z-index:5}
+.ag-overlay{position:absolute;left:0;right:0;bottom:0;top:var(--ag-hudh,var(--ag-hud));display:flex;flex-direction:column;gap:18px;align-items:center;justify-content:center;padding:12px;background:rgba(6,8,12,.74);opacity:0;visibility:hidden;transition:opacity .25s,visibility 0s linear .25s;z-index:5}
 .ag-overlay.ag-show{opacity:1;visibility:visible;transition:opacity .25s}
 .ag-panel{width:min(560px,100%);max-height:100%;overflow:auto;padding:22px 22px 20px;border-radius:20px;background:#151c26;border:1px solid rgba(255,255,255,.1);box-shadow:0 20px 60px rgba(0,0,0,.6);text-align:center;transform:scale(.96);transition:transform .25s}
 .ag-overlay.ag-show .ag-panel{transform:scale(1)}
+.ag-touchmode.ag-portrait .ag-overlay{justify-content:flex-start;padding-top:14px}
+.ag-touchmode .ag-lives small{display:none}
+.ag-narrow .ag-rgroup{min-width:0}
+.ag-touchmode.ag-landscape .ag-hud .ag-bar{width:100%}
+.ag-tiny .ag-hud .ag-bar{align-items:flex-start;padding-top:calc(var(--ag-hud)*.12)}
+.ag-tiny .ag-rivals{top:auto;bottom:calc(var(--ag-hud)*.08);transform:translateX(-50%)}
+.ag-narrow .ag-rivals{gap:4px}
+.ag-narrow .ag-rgroup{padding:3px;gap:2px}
+.ag-narrow .ag-rgroup i{width:5px;height:5px}
+.ag-narrow .ag-pt{display:none}
+.ag-narrow .ag-pausebtn{min-width:calc(var(--ag-bot)*.75);padding:0 8px}
+.ag-panel.ag-bare{width:100%;height:100%;max-height:none;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
 .ag-h{font-size:26px;font-weight:900;letter-spacing:.02em;margin-bottom:6px}
 .ag-sub{font-size:14px;opacity:.75;margin-bottom:16px}
 .ag-picks{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:6px}
@@ -311,6 +350,27 @@
 @media (prefers-reduced-motion:reduce){.ag-notice.ag-show{animation:none}}
 .ag-narrow .ag-notice b{font-size:16px}
 .ag-narrow .ag-notice span{font-size:11px}
+.ag-overlay.ag-full{top:0;z-index:9;background:#0b0e13;padding:0}
+.ag-loadimg{display:block;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain}
+.ag-loadwrap{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:100%;cursor:pointer}
+.ag-loadhint{position:absolute;left:0;right:0;bottom:14px;text-align:center;font-size:12px;letter-spacing:.14em;color:rgba(255,255,255,.55);animation:ag-pulse 1.6s ease-in-out infinite}
+@keyframes ag-pulse{0%,100%{opacity:.35}50%{opacity:.85}}
+.ag-castle-msg{position:relative;flex:0 0 auto;max-width:100%;text-align:center;font-size:clamp(14px,2.2vw,19px);font-style:italic;font-weight:600;letter-spacing:.06em;color:#f0b9b0;text-shadow:0 0 12px rgba(225,60,60,.55),0 1px 2px rgba(0,0,0,.8);pointer-events:none}
+.ag-goart{position:relative;width:min(560px,100%);margin:0 auto 10px}
+.ag-goart img{display:block;width:100%;height:auto;border-radius:10px}
+.ag-quote{position:absolute;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 2%;font-size:clamp(10px,2vw,13.5px);font-style:italic;line-height:1.25;color:#f2f2f3;transition:opacity 350ms ease}
+.ag-wisdombar{flex:1 1 auto;display:none;align-items:center;justify-content:center;text-align:center;font-size:max(12px,calc(var(--ag-bot)*.2));font-style:italic;color:#f2f2f3;padding:0 8px;line-height:1.25;transition:opacity 350ms ease}
+.ag-spectate .ag-wisdombar{display:flex}
+.ag-spectate .ag-inv{display:none}
+.ag-audio{position:relative;z-index:7;display:flex;gap:6px}
+.ag-audbtn{width:calc(var(--ag-bot)*.6);height:calc(var(--ag-bot)*.6);border-radius:12px;border:2px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.ag-audbtn svg{width:58%;height:58%}
+.ag-audbtn:hover{background:rgba(255,255,255,.14)}
+.ag-audbtn.ag-off{color:rgba(255,255,255,.4);border-color:rgba(255,255,255,.12)}
+.ag-audbtn .ag-slash{display:none}
+.ag-audbtn.ag-off .ag-slash{display:inline}
+.ag-left{display:flex;align-items:center;gap:8px}
+.ag-bar{position:relative}
 .ag-inv{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;height:100%}
 .ag-slot{position:relative;flex:0 0 auto;width:calc(var(--ag-bot)*.72);height:calc(var(--ag-bot)*.72);border-radius:12px;background:rgba(255,255,255,.06);border:2px solid rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center;overflow:hidden}
 .ag-slot img{width:100%;height:100%;object-fit:contain}
@@ -339,7 +399,7 @@
 .ag-touchmode .ag-touch{display:flex;justify-content:space-between;align-items:center;pointer-events:none}
 .ag-touchmode .ag-touch>*{pointer-events:auto}
 .ag-touchmode.ag-portrait .ag-touch{position:relative;flex:1 0 var(--ag-ctrl);min-height:var(--ag-ctrl);padding:0 max(18px,6%) 8px}
-.ag-touchmode.ag-landscape .ag-touch{position:absolute;left:0;right:0;bottom:0;top:var(--ag-hud);align-items:flex-end;padding:0 10px 14px}
+.ag-touchmode.ag-landscape .ag-touch{position:absolute;left:0;right:0;bottom:0;top:var(--ag-hudh,var(--ag-hud));align-items:flex-end;padding:0 10px 14px}
 .ag-dpad{position:relative;width:var(--ag-pad,160px);height:var(--ag-pad,160px);border-radius:50%;background:rgba(255,255,255,.06);border:2px solid rgba(255,255,255,.12);touch-action:none}
 .ag-dpad span{position:absolute;width:34%;height:34%;border-radius:22%;background:rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.75);font-size:calc(var(--ag-pad,160px)*.14);transition:background .06s}
 .ag-dpad span.ag-on{background:rgba(255,255,255,.42);color:#000}
@@ -619,6 +679,49 @@
     return c;
   }
 
+  // Rasterize an SVG image into a square canvas (keeps its proportions, centered) at device resolution.
+  function svgSprite(img, size) {
+    const c = makeCanvas(size, size);
+    const g = c.getContext('2d');
+    const ar = img.naturalWidth / img.naturalHeight || 1;
+    const w = ar >= 1 ? size : size * ar, h = ar >= 1 ? size / ar : size;
+    g.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+    return c;
+  }
+
+  function castleTileSprite(px) {
+    const c = makeCanvas(px, px);
+    const g = c.getContext('2d');
+    const u = px;
+    g.fillStyle = '#7c1520';
+    roundRectPath(g, u * 0.02, u * 0.02, u * 0.96, u * 0.96, u * 0.14); g.fill();
+    g.fillStyle = '#c2303a';
+    roundRectPath(g, u * 0.07, u * 0.06, u * 0.86, u * 0.78, u * 0.1); g.fill();
+    g.strokeStyle = 'rgba(70,8,14,.75)'; g.lineWidth = Math.max(1, u * 0.05);
+    g.beginPath();
+    g.moveTo(u * 0.07, u * 0.45); g.lineTo(u * 0.93, u * 0.45);
+    g.moveTo(u * 0.5, u * 0.06); g.lineTo(u * 0.5, u * 0.45);
+    g.moveTo(u * 0.28, u * 0.45); g.lineTo(u * 0.28, u * 0.84);
+    g.moveTo(u * 0.72, u * 0.45); g.lineTo(u * 0.72, u * 0.84);
+    g.stroke();
+    g.fillStyle = 'rgba(255,200,190,.18)';
+    g.fillRect(u * 0.1, u * 0.08, u * 0.36, u * 0.1);
+    return c;
+  }
+
+  function castleTowerSprite(px) {
+    const c = makeCanvas(px, px * 1.25);
+    const g = c.getContext('2d');
+    const u = px;
+    g.fillStyle = '#5e0e17';
+    g.fillRect(u * 0.12, u * 0.36, u * 0.76, u * 0.86);
+    g.fillStyle = '#b52a35';
+    g.fillRect(u * 0.18, u * 0.4, u * 0.64, u * 0.78);
+    for (let k = 0; k < 3; k++) { g.fillStyle = '#5e0e17'; g.fillRect(u * (0.12 + k * 0.28), u * 0.18, u * 0.2, u * 0.22); g.fillStyle = '#b52a35'; g.fillRect(u * (0.15 + k * 0.28), u * 0.21, u * 0.14, u * 0.19); }
+    g.fillStyle = '#2b0a0e'; g.fillRect(u * 0.42, u * 0.66, u * 0.16, u * 0.26);
+    return c;
+  }
+
   function tileSprite(px) {
     const c = makeCanvas(px, px);
     const g = c.getContext('2d');
@@ -683,12 +786,233 @@
   }
 
   // ====================================================================
+  // ASSETS — supplied artwork & audio (published unchanged under <assetBase>)
+  // ====================================================================
+  const ASSET_FILES = {
+    characters: { red: '01 - Characters/Red.svg', yellow: '01 - Characters/Yellow.svg', blue: '01 - Characters/Blue.svg', green: '01 - Characters/Green.svg' },
+    powerups: { A: '02 - Mushroom Power-Ups/A.svg', B: '02 - Mushroom Power-Ups/B.svg', C: '02 - Mushroom Power-Ups/C.svg', D: '02 - Mushroom Power-Ups/D.svg' },
+    goldenWhite: 'generated/golden-white-mushroom.svg',     // derived from A.svg at build time (letter removed)
+    screens: { loading: '03 - Screens/Loading Screen.svg', gameOver: '03 - Screens/Game Over Screen.svg' },
+    audio: {
+      music: '04 - Background Music/Piano - Ode to Joy.mp3',
+      A: '05 - Power-up Sound Effects/A.wav',
+      B: '05 - Power-up Sound Effects/B.wav',
+      C: '05 - Power-up Sound Effects/C.wav',
+      D: '05 - Power-up Sound Effects/D.wav',
+      spore: '06 - Spore Collection Sound Effects/Spore Collection.wav'
+    }
+  };
+  // Where the "(insert quote)" placeholder sits in the Game Over artwork (percent of the 579.88 x 375.21 viewBox)
+  const GAMEOVER_QUOTE_BOX = { left: 7, right: 7, top: 87.5, bottom: 2, bg: '#231f20' };
+  const LOADING_MS = 3500;                 // the loading screen moves on by itself after this (or on any tap/key)
+
+  const SCRIPT_SRC = (document.currentScript && document.currentScript.src) || '';
+  function resolveAssetBase(explicit) {
+    if (explicit) return explicit.endsWith('/') ? explicit : explicit + '/';
+    if (SCRIPT_SRC) return SCRIPT_SRC.replace(/[^/]*$/, '') + 'assets/';
+    return 'assets/';
+  }
+  const assetUrl = (base, rel) => base + rel.split('/').map(encodeURIComponent).join('/');
+
+  // Images are loaded once and shared by every game on the page. Instances watch `IMAGES.version` to re-rasterize.
+  const IMAGES = { version: 0, base: null, img: {} };
+  function loadImages(base) {
+    if (IMAGES.base === base) return;
+    IMAGES.base = base;
+    const want = {};
+    for (const c in ASSET_FILES.characters) want['char-' + c] = ASSET_FILES.characters[c];
+    for (const L in ASSET_FILES.powerups) want['pu-' + L] = ASSET_FILES.powerups[L];
+    want.goldenWhite = ASSET_FILES.goldenWhite;
+    want.loading = ASSET_FILES.screens.loading;
+    want.gameOver = ASSET_FILES.screens.gameOver;
+    for (const k in want) {
+      const im = new Image();
+      im.decoding = 'async';
+      im.onload = () => { IMAGES.img[k] = im; IMAGES.version++; };
+      im.onerror = () => { /* missing art: the built-in drawings stay in use */ };
+      im.src = assetUrl(base, want[k]);
+      IMAGES['url-' + k] = im.src;
+    }
+  }
+  const imgReady = (k) => { const im = IMAGES.img[k]; return !!(im && im.complete && im.naturalWidth); };
+
+  // ====================================================================
+  // AUDIO — one shared manager: music, effects, toggles, autoplay unlock
+  // ====================================================================
+  const AUDIO_CFG = {
+    musicVolume: { loading: 0.7, select: 0.7, playing: 0.25, paused: 0.25, spectator: 0.4, gameover: 0.7 },
+    musicFadeMs: 900,                     // smooth volume transitions between game states
+    musicLoop: { start: 0.66, end: 24.98 },   // loop inside the track's leading/trailing silence (seconds)
+    sfxVolume: { A: 0.8, B: 0.85, C: 0.6, D: 0.8, spore: 0.45 },
+    maxVoices: { A: 2, B: 2, C: 6, D: 2, spore: 5 },   // overlapping copies of one sound; oldest is cut beyond this
+    prefsKey: 'mushmash.audio.v1'
+  };
+
+  const AudioMgr = (() => {
+    const mgr = {
+      prefs: { music: true, sfx: true },
+      ready: false, mode: 'none', level: 'loading', events: [], unlocked: false, base: null
+    };
+    try { const p = JSON.parse(localStorage.getItem(AUDIO_CFG.prefsKey) || 'null'); if (p) { mgr.prefs.music = p.music !== false; mgr.prefs.sfx = p.sfx !== false; } } catch (_) { /* storage blocked */ }
+    const savePrefs = () => { try { localStorage.setItem(AUDIO_CFG.prefsKey, JSON.stringify(mgr.prefs)); } catch (_) { /* ignore */ } };
+
+    let ctx = null, musicGain = null, sfxBus = null, musicSrc = null;
+    const buffers = {}, voices = {}, pools = {};
+    let musicEl = null, elVol = 0;
+
+    function target() { return mgr.prefs.music ? (AUDIO_CFG.musicVolume[mgr.level] ?? 0.5) : 0; }
+
+    function startMusicIfPossible() {
+      if (mgr.mode === 'webaudio' && buffers.music && !musicSrc && ctx && ctx.state === 'running') {
+        musicSrc = ctx.createBufferSource();
+        musicSrc.buffer = buffers.music;
+        musicSrc.loop = true;
+        musicSrc.loopStart = AUDIO_CFG.musicLoop.start;
+        musicSrc.loopEnd = Math.min(AUDIO_CFG.musicLoop.end, buffers.music.duration);
+        musicSrc.connect(musicGain);
+        musicSrc.start(0, AUDIO_CFG.musicLoop.start);
+      } else if (mgr.mode === 'element' && musicEl && musicEl.paused) {
+        const pr = musicEl.play();
+        if (pr && pr.catch) pr.catch(() => { /* blocked until the first tap/key */ });
+      }
+    }
+
+    async function loadWebAudio(base) {
+      const AC = global.AudioContext || global.webkitAudioContext;
+      if (!AC) throw new Error('no WebAudio');
+      ctx = new AC();
+      musicGain = ctx.createGain();
+      musicGain.gain.value = 0;
+      musicGain.connect(ctx.destination);
+      const comp = ctx.createDynamicsCompressor();   // keeps overlapping effects from clipping
+      comp.threshold.value = -12; comp.ratio.value = 6;
+      comp.connect(ctx.destination);
+      sfxBus = ctx.createGain();
+      sfxBus.connect(comp);
+      const names = Object.keys(ASSET_FILES.audio);
+      await Promise.all(names.map(async (n) => {
+        const res = await fetch(assetUrl(base, ASSET_FILES.audio[n]));
+        if (!res.ok) throw new Error('missing ' + n);
+        const data = await res.arrayBuffer();
+        buffers[n] = await new Promise((ok, bad) => ctx.decodeAudioData(data, ok, bad));
+      }));
+      mgr.mode = 'webaudio';
+    }
+
+    function loadElements(base) {
+      // Fallback (e.g. opened straight from disk, where fetch is blocked): HTML audio elements.
+      if (ctx) { try { ctx.close(); } catch (_) { /* ignore */ } ctx = null; }
+      musicEl = new Audio(assetUrl(base, ASSET_FILES.audio.music));
+      musicEl.loop = true; musicEl.preload = 'auto'; musicEl.volume = 0;
+      for (const n of Object.keys(ASSET_FILES.audio)) {
+        if (n === 'music') continue;
+        pools[n] = [];
+        for (let i = 0; i < (AUDIO_CFG.maxVoices[n] || 2); i++) { const a = new Audio(assetUrl(base, ASSET_FILES.audio[n])); a.preload = 'auto'; pools[n].push(a); }
+        pools[n].next = 0;
+      }
+      mgr.mode = 'element';
+    }
+
+    mgr.init = (base) => {
+      if (mgr.base) return;
+      mgr.base = base;
+      const viaFetch = !/^file:/i.test(global.location && global.location.protocol || '') || /^https?:/i.test(base);
+      const go = viaFetch ? loadWebAudio(base).catch(() => loadElements(base)) : Promise.resolve(loadElements(base));
+      go.then(() => { mgr.ready = true; mgr.apply(true); startMusicIfPossible(); });
+    };
+
+    // Called on the first tap/click/key anywhere in the game (browsers block audio before that).
+    mgr.unlock = () => {
+      mgr.unlocked = true;
+      if (ctx && ctx.state !== 'running') ctx.resume().then(startMusicIfPossible).catch(() => {});
+      else startMusicIfPossible();
+    };
+
+    mgr.setLevel = (lvl) => { if (lvl !== mgr.level) { mgr.level = lvl; mgr.apply(false); } };
+
+    mgr.apply = (instant) => {
+      const v = target();
+      if (mgr.mode === 'webaudio' && musicGain) {
+        const now = ctx.currentTime;
+        musicGain.gain.cancelScheduledValues(now);
+        if (instant) musicGain.gain.setValueAtTime(v, now);
+        else musicGain.gain.setTargetAtTime(v, now, AUDIO_CFG.musicFadeMs / 3000);
+      }
+    };
+
+    // Element-mode volume fade (WebAudio fades on its own). Called from the game loop.
+    mgr.update = (dt) => {
+      if (mgr.mode !== 'element' || !musicEl) return;
+      const v = target();
+      const step = dt / AUDIO_CFG.musicFadeMs;
+      elVol += Math.max(-step, Math.min(step, v - elVol));
+      try { musicEl.volume = Math.max(0, Math.min(1, elVol)); } catch (_) { /* iOS: volume is read-only */ }
+    };
+
+    mgr.play = (name) => {
+      if (!mgr.prefs.sfx) return false;
+      mgr.events.push(name);
+      if (mgr.events.length > 200) mgr.events.splice(0, 100);
+      const vol = AUDIO_CFG.sfxVolume[name] ?? 0.7;
+      if (mgr.mode === 'webaudio' && buffers[name] && ctx && ctx.state === 'running') {
+        const list = voices[name] || (voices[name] = []);
+        while (list.length >= (AUDIO_CFG.maxVoices[name] || 3)) { const old = list.shift(); try { old.stop(); } catch (_) { /* ended */ } }
+        const src = ctx.createBufferSource();
+        const g = ctx.createGain();
+        g.gain.value = vol;
+        src.buffer = buffers[name];
+        src.connect(g); g.connect(sfxBus);
+        src.onended = () => { const i = list.indexOf(src); if (i >= 0) list.splice(i, 1); src.disconnect(); g.disconnect(); };
+        list.push(src);
+        src.start();
+      } else if (mgr.mode === 'element' && pools[name]) {
+        const pool = pools[name];
+        const a = pool[pool.next]; pool.next = (pool.next + 1) % pool.length;
+        try { a.currentTime = 0; a.volume = vol; const pr = a.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (_) { /* ignore */ }
+      }
+      return true;
+    };
+
+    mgr.setMusic = (on) => { mgr.prefs.music = !!on; savePrefs(); mgr.apply(false); if (on) startMusicIfPossible(); };
+    mgr.setSfx = (on) => { mgr.prefs.sfx = !!on; savePrefs(); };
+    mgr.musicTarget = target;
+    mgr.musicPlaying = () => (mgr.mode === 'webaudio' ? !!musicSrc : !!(musicEl && !musicEl.paused));
+    mgr.musicInstances = () => (mgr.mode === 'webaudio' ? (musicSrc ? 1 : 0) : (musicEl ? 1 : 0));
+    return mgr;
+  })();
+
+  // ====================================================================
+  // ANCIENT WISDOM — shown on Game Over and while spectating (rotates)
+  // ====================================================================
+  const WISDOM = [
+    'Sometimes, going back the way you came is the safest route.',
+    "Sometimes, you are your own worst enemy. Don't run into yourself.",
+    'The bigger you become, the more vulnerable you are.',
+    'Not everything worth having is worth chasing.',
+    'Even the strongest must know when to retreat.',
+    'There is more than one path to victory.',
+    'Power is temporary. Wisdom is not.',
+    'He who watches only his enemy forgets the ground beneath him.',
+    'Growth without control is its own destruction.',
+    'Boredom comes for those who stand still.'
+  ];
+  const WISDOM_ROTATE_MS = 3000;
+  const WISDOM_FADE_MS = 350;
+
+  // ====================================================================
   // GAME INSTANCE
   // ====================================================================
   function createGame(container, opts) {
     opts = opts || {};
     injectCSS();
     buildIcons();
+    const assetBase = resolveAssetBase(opts.assetBase);
+    loadImages(assetBase);
+    AudioMgr.init(assetBase);
+    let seenImgVersion = -1;
+    // Supplied artwork when it has loaded, otherwise the built-in drawings
+    const charIcon = (c) => (imgReady('char-' + c) ? IMAGES['url-char-' + c] : ICONS[c]);
+    const puIcon = (L) => (imgReady('pu-' + L) ? IMAGES['url-pu-' + L] : ICONS['pu' + L]);
 
     // ------------------------------------------------------------------
     // DOM
@@ -706,7 +1030,9 @@
       <div class="ag-stage"><canvas class="ag-canvas"></canvas><div class="ag-toast"></div><div class="ag-notice" role="status"><b></b><span></span></div>
         <div class="ag-pausedim"><b>PAUSED</b><span class="ag-pausehint"></span><button tabindex="-1" data-quit>Quit game</button></div></div>
       <div class="ag-bottom"><div class="ag-bar">
-        <button class="ag-pausebtn" tabindex="-1">❚❚ PAUSE</button>
+        <div class="ag-left"><button class="ag-pausebtn" tabindex="-1" aria-label="Pause"><span class="ag-pi">❚❚</span><span class="ag-pt"> PAUSE</span></button>
+          <div class="ag-audio"><button class="ag-audbtn" tabindex="-1" data-aud="music" aria-label="Music on/off" title="Music"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3" fill="currentColor"/><circle cx="17" cy="16" r="3" fill="currentColor"/><path class="ag-slash" d="M3 3l18 18"/></svg></button><button class="ag-audbtn" tabindex="-1" data-aud="sfx" aria-label="Sound effects on/off" title="Sound effects"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a8.5 8.5 0 0 1 0 12"/><path class="ag-slash" d="M3 3l18 18"/></svg></button></div></div>
+        <div class="ag-wisdombar" aria-live="polite"></div>
         <div class="ag-inv" aria-label="Power-ups" aria-live="polite"></div>
         <div class="ag-counter" aria-label="Spores this phase"><b>0</b><small>GOAL: 25</small></div>
       </div></div>
@@ -714,7 +1040,7 @@
         <div class="ag-dpad"><span class="ag-u">▲</span><span class="ag-r">▶</span><span class="ag-d">▼</span><span class="ag-l">◀</span></div>
         <button class="ag-fire" tabindex="-1">ACTION</button>
       </div>
-      <div class="ag-overlay"><div class="ag-panel"></div></div>`;
+      <div class="ag-overlay"><div class="ag-panel"></div><div class="ag-castle-msg">Can you make it to the Red Castle?</div></div>`;
     container.appendChild(root);
 
     const $ = (sel) => root.querySelector(sel);
@@ -738,11 +1064,23 @@
     const pauseDim = $('.ag-pausedim');
     const noticeEl = $('.ag-notice');
     const invEl = $('.ag-inv');
+    const wisdomBar = $('.ag-wisdombar');
+    const audBtns = Array.from(root.querySelectorAll('.ag-audbtn'));
+    function syncAudioButtons() {
+      for (const b of audBtns) {
+        const on = AudioMgr.prefs[b.dataset.aud];
+        b.classList.toggle('ag-off', !on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.title = (b.dataset.aud === 'music' ? 'Music: ' : 'Sound effects: ') + (on ? 'ON' : 'OFF');
+      }
+    }
 
     // ------------------------------------------------------------------
     // STATE
     // ------------------------------------------------------------------
-    let state = 'select';          // select | ready | countdown | playing | paused | over
+    let state = 'loading';         // loading | select | countdown | playing | paused | over
+    let loadingStart = 0;
+    let wisdomEl = null, wisdomIdx = -1, wisdomAt = 0, wisdomPhase = 0;
     let pausedFrom = null;
     let startRound = 1;            // value of the round picker (ready & game-over screens)
     let screen = null;             // which overlay is visible
@@ -888,9 +1226,14 @@
     // ------------------------------------------------------------------
     function showScreen(name) {
       screen = name;
+      overlay.classList.toggle('ag-full', name === 'loading');
+      const msg = overlay.querySelector('.ag-castle-msg');
+      if (msg) msg.style.display = name === 'select' ? '' : 'none';
       if (!name) { overlay.classList.remove('ag-show'); return; }
       panel.innerHTML = screenHTML(name);
+      panel.classList.toggle('ag-bare', name === 'loading');
       overlay.classList.add('ag-show');
+      wisdomEl = null;                 // re-attach the saying rotator to the new screen
     }
 
     function controlsText() {
@@ -920,13 +1263,13 @@
       let html = '';
       if (act) {
         const warn = act.left < 2000;
-        html += `<div class="ag-slot ag-live${warn ? ' ag-warn' : ''}" title="${A[act.L].name} active"><img alt="${act.L}" src="${ICONS['pu' + act.L]}"><span class="ag-bar2" style="width:${pct}%"></span></div>`;
+        html += `<div class="ag-slot ag-live${warn ? ' ag-warn' : ''}" title="${A[act.L].name} active"><img alt="${act.L}" src="${puIcon(act.L)}"><span class="ag-bar2" style="width:${pct}%"></span></div>`;
         html += `<div class="ag-invtext"><b>${A[act.L].name.toUpperCase()} · ${Math.ceil(act.left / 1000)}s</b><small>${act.text}</small></div>`;
-        inv.forEach((L) => { html += `<div class="ag-slot ag-queued"><img alt="${L}" src="${ICONS['pu' + L]}"></div>`; });
+        inv.forEach((L) => { html += `<div class="ag-slot ag-queued"><img alt="${L}" src="${puIcon(L)}"></div>`; });
       } else if (inv.length) {
-        html += `<div class="ag-slot ag-ready" title="${A[inv[0]].name} ready"><img alt="${inv[0]}" src="${ICONS['pu' + inv[0]]}"></div>`;
+        html += `<div class="ag-slot ag-ready" title="${A[inv[0]].name} ready"><img alt="${inv[0]}" src="${puIcon(inv[0])}"></div>`;
         html += `<div class="ag-invtext"><b>${inv[0]} · ${A[inv[0]].name.toUpperCase()}</b><small>${touchMode ? 'TAP ACTION TO USE' : 'PRESS SPACE TO USE'}</small></div>`;
-        inv.slice(1).forEach((L) => { html += `<div class="ag-slot ag-queued"><img alt="${L}" src="${ICONS['pu' + L]}"></div>`; });
+        inv.slice(1).forEach((L) => { html += `<div class="ag-slot ag-queued"><img alt="${L}" src="${puIcon(L)}"></div>`; });
       } else {
         html = `<div class="ag-slot"></div><div class="ag-invtext ag-empty"><b>NO POWER-UPS</b><small>COLLECT A · B · C · D</small></div>`;
       }
@@ -984,14 +1327,26 @@
       holdTimer = setTimeout(repeat, delay);
     }
 
+    // Game Over artwork with the rotating saying placed over its "(insert quote)" spot
+    function gameOverArt() {
+      const q = GAMEOVER_QUOTE_BOX;
+      if (!imgReady('gameOver')) return `<div class="ag-h">Game over</div><div class="ag-quote" style="position:relative;min-height:2.6em;margin:4px 0 10px"></div>`;
+      return `<div class="ag-goart"><img alt="Game over" src="${IMAGES['url-gameOver']}"><div class="ag-quote" style="left:${q.left}%;right:${q.right}%;top:${q.top}%;bottom:${q.bottom}%;background:${q.bg}"></div></div>`;
+    }
+
     function screenHTML(name) {
       const human = humanSnake();
+      if (name === 'loading') {
+        return imgReady('loading')
+          ? `<div class="ag-loadwrap" data-act="loaded"><img class="ag-loadimg" alt="" src="${IMAGES['url-loading']}"><div class="ag-loadhint">${touchMode ? 'TAP TO CONTINUE' : 'PRESS ANY KEY'}</div></div>`
+          : `<div class="ag-loadwrap" data-act="loaded"><div class="ag-loadhint">${touchMode ? 'TAP TO CONTINUE' : 'PRESS ANY KEY'}</div></div>`;
+      }
       if (name === 'select') {
         return `<div class="ag-h">Choose your color</div>
-          <div class="ag-picks">${COLORS.map((c, i) => `<button class="ag-pick" tabindex="-1" data-act="pick" data-color="${c}" style="--c:${PAL[c].main}"><img alt="" src="${ICONS[c]}">${PAL[c].name}${touchMode ? '' : `<kbd>${i + 1}</kbd>`}</button>`).join('')}</div>`;
+          <div class="ag-picks">${COLORS.map((c, i) => `<button class="ag-pick" tabindex="-1" data-act="pick" data-color="${c}" style="--c:${PAL[c].main}"><img alt="" src="${charIcon(c)}">${PAL[c].name}${touchMode ? '' : `<kbd>${i + 1}</kbd>`}</button>`).join('')}</div>`;
       }
       if (name === 'out') {
-        return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}" style="filter:grayscale(.8);opacity:.7"><div class="ag-h">Game over</div>
+        return `${gameOverArt()}
           <div class="ag-win" style="color:#ffd23f;font-size:34px">Score ${totalScore}</div>
           <div class="ag-sub">You reached Phase ${roundNumber}.</div>
           <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY AGAIN</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="watch">Watch</button></div>`;
@@ -1000,7 +1355,7 @@
         const w = winner;
         const title = !w ? 'Draw!' : `${w.pal.name} wins`;
         const color = w ? w.pal.main : '#fff';
-        return `${w ? `<img class="ag-hero" alt="" src="${ICONS[w.color]}">` : ''}<div class="ag-win" style="color:${color}">${title}</div>
+        return `${gameOverArt()}<div class="ag-win" style="color:${color};font-size:30px">${title}</div>
           <div class="ag-sub">Game over in Phase ${roundNumber} · Your score: <b style="color:#ffd23f">${totalScore}</b></div>
           <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY AGAIN</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>`;
       }
@@ -1015,12 +1370,21 @@
 
     function action(act, color) {
       if (act === 'pick') { chooseColor(color); return; }
+      if (act === 'loaded') { leaveLoading(); return; }
       if (act === 'start') { startRun(1); return; }
       if (act === 'select' || act === 'quit') { setPausedUI(false); newRun(); state = 'select'; resetMatchVisuals(); showScreen('select'); return; }
       if (act === 'resume') { resume(); return; }
       if (act === 'newgame' || act === 'again') { startRun(1); return; }   // every new game starts at Phase 1
       if (act === 'watch') { watching = true; showScreen(null); return; }
       if (act === 'advance') { if (canAdvanceManually()) advancePhase(); return; }
+    }
+
+    function leaveLoading() {
+      if (state !== 'loading') return;
+      AudioMgr.unlock();
+      state = 'select';
+      resetMatchVisuals();
+      showScreen('select');
     }
 
     function chooseColor(color) {
@@ -1085,7 +1449,7 @@
     // Move to the next phase inside the same game: length and score carry over, lives refill.
     function advancePhase() {
       if (roundNumber >= BALANCE.finalPhase) return;
-      const prevRing = settings.ring, prevBombs = settings.bombs.enabled;
+      const prevRing = settings.ring, prevBombs = settings.bombs.enabled, prevCastle = settings.castle;
       roundNumber++;
       overtimeSteps = 0;
       applyRound();
@@ -1094,7 +1458,8 @@
       rivalsCleared = false;
       phaseTime = 0;
       phaseBannerMs = 2200;
-      if (settings.ring && !prevRing) ringPending = true;
+      if ((settings.ring && !prevRing) || (settings.castle && !prevCastle)) ringPending = true;
+      if (settings.castle && !prevCastle) { powerAvailable = true; powerTimer = 0; }
       if (settings.bombs.enabled && !prevBombs) bombTimer = BALANCE.bomb.firstDelayMs;
       // Fresh battle: everyone back to start length and full lives at their home corner (with the spawn shield).
       if (BALANCE.resetPlayersEachPhase) {
@@ -1109,7 +1474,7 @@
         rivalReturnMs = -1;
         rebuildOcc();
       }
-      if (roundNumber === BALANCE.finalPhase) finalNoticeMs = 5000;
+      if (roundNumber === BALANCE.finalPhase) { finalNoticeMs = 5000; toast('The Red Castle rises…', '#ff8a8a'); }
       else if (settings.bombs.enabled && !prevBombs) toast(`Phase ${roundNumber} — Boredom is coming!`, '#c9d0e0');
       else if (settings.ring && !prevRing) toast(`Phase ${roundNumber} — Competition! The ring rises.`, '#ffd23f');
       else toast(`Phase ${roundNumber} — fresh battle!`, '#ffd23f');
@@ -1126,11 +1491,22 @@
     }
 
     // Raise the ring cell by cell as each one becomes free (never on top of a snake, spore or the moon).
+    // The structure for this phase: the ring ("cornucopia") in phases 2–9, the Red Castle in Phase 10.
+    function structureMask() { return settings.castle ? CASTLE_MASK : settings.ring ? RING_MASK : null; }
+    function structureBlocks(i) { const m = structureMask(); return !!(m && m[i]); }
+    function setObstaclesImmediate() {
+      const m = structureMask();
+      for (let i = 0; i < N; i++) OBSTACLE[i] = m ? m[i] : 0;
+      ringPending = false;
+    }
+
     function updateRing() {
       if (!ringPending) return;
+      const mask = structureMask();
       let remaining = 0;
       for (let i = 0; i < N; i++) {
-        if (!RING_MASK[i] || OBSTACLE[i]) continue;
+        if (OBSTACLE[i] && !(mask && mask[i])) { OBSTACLE[i] = 0; puff(ix(i), iy(i), '#9a978f', 1); }   // old structure goes away
+        if (!mask || !mask[i] || OBSTACLE[i]) continue;
         if (occOwner[i] >= 0) { remaining++; continue; }
         OBSTACLE[i] = 1;
         for (const sp of spores) if (sp.active && sp.y * COLS + sp.x === i) sp.active = false;
@@ -1168,7 +1544,7 @@
       spaceHeld = false;
       activationLock = 0;
       for (const s of snakes) { s.immuneMs = 0; s.foldTicks = 0; s.inv.length = 0; s.freeFireMs = 0; s.speedMs = 0; s.boostAcc = 0; s.bombHoldMs = 0; }
-      setRingImmediate(settings.ring);
+      setObstaclesImmediate();
       winner = null;
       endTimer = -1;
       rebuildOcc();
@@ -1214,7 +1590,8 @@
     function setPausedUI(on) {
       pauseDim.classList.toggle('ag-show', on);
       pauseBtn.classList.toggle('ag-paused', on);
-      pauseBtn.textContent = on ? '▶ RESUME' : '❚❚ PAUSE';
+      pauseBtn.innerHTML = on ? '<span class="ag-pi">▶</span><span class="ag-pt"> RESUME</span>' : '<span class="ag-pi">❚❚</span><span class="ag-pt"> PAUSE</span>';
+      pauseBtn.setAttribute('aria-label', on ? 'Resume' : 'Pause');
       if (on) pauseDim.querySelector('.ag-pausehint').textContent = controlsText();
     }
 
@@ -1541,7 +1918,7 @@
         sp.active = false;
         if (sp.color === s.color) {
           grow(s, 1);
-          if (s.isHuman) collectScore(1);
+          if (s.isHuman) { collectScore(1); AudioMgr.play('spore'); }
           sparkle(h.x, h.y, s.pal.light, 8);
           floatText(h.x, h.y - 0.6, '+1', s.pal.light);
         } else {
@@ -1550,7 +1927,17 @@
           floatText(h.x, h.y - 0.6, lost ? '-1' : '0', '#c9ccd3');
         }
       }
-      if (powerAvailable && h.x === CX && h.y === CY) {
+      if (powerAvailable && h.x === CX && h.y === CY && settings.castle) {
+        const GW = BALANCE.goldenWhite;
+        powerAvailable = false;
+        powerTimer = GW.respawnMs;
+        grow(s, GW.growth);
+        if (s.isHuman) { collectScore(GW.points); floatText(CX + 0.9, CY - 1.4, `+${GW.points} pts`, '#ffd23f'); }
+        sparkle(CX, CY, '#ffe9a8', 34);
+        ring(CX, CY, '#ffd23f', 0.3, 4, 650, 0.35);
+        floatText(CX, CY - 0.8, `+${GW.growth}`, '#fff4cf');
+        toast(s.isHuman ? `The golden-white mushroom! +${GW.growth} · +${GW.points}` : `${s.pal.name} took the golden-white mushroom`, s.isHuman ? '#ffd23f' : s.pal.main);
+      } else if (powerAvailable && h.x === CX && h.y === CY) {
         powerAvailable = false;
         powerTimer = BALANCE.moon.respawnMs;
         grow(s, BALANCE.moon.growth);
@@ -1565,6 +1952,7 @@
         if (s.isHuman) {
           if (s.inv.length >= BALANCE.powerups.inventoryMax) { if (simTime - lastNoAmmoToast > 1500) { lastNoAmmoToast = simTime; toast('Power-up inventory is full'); } continue; }
           s.inv.push(pu.type);
+          AudioMgr.play(pu.type);
           toast(`Got ${pu.type} · ${BALANCE.abilities[pu.type].name}! ${touchMode ? 'Tap ACTION' : 'Press SPACE'} to use`, '#ffd23f');
         } else {
           if (s.inv.length) continue;                    // rivals carry at most one
@@ -1596,6 +1984,7 @@
       else if (L === 'C') { s.freeFireMs = A.C.durationMs; s.shotCd = 0; }
       else if (L === 'D') { s.speedMs = A.D.durationMs; s.boostAcc = 0; }
       sparkle(h.x, h.y, '#ffffff', 12);
+      if (s.isHuman) AudioMgr.play(L);
       if (s.isHuman) toast(`${A[L].name}!${L === 'C' ? ' Tap to fire' : L === 'D' ? ' Hold to go fast' : L === 'B' ? ' Get clear!' : ''}`, '#ffd23f');
       else if (L === 'A') toast(`${s.pal.name} is invincible! Stay away`, s.pal.main);
       updateHud();
@@ -1822,7 +2211,7 @@
 
     function gapDistance(x, y) {
       let best = Infinity;
-      for (const g of GAP_POINTS) best = Math.min(best, wrapDist(x, y, g[0], g[1]));
+      for (const g of (settings.castle ? CASTLE_GAPS : GAP_POINTS)) best = Math.min(best, wrapDist(x, y, g[0], g[1]));
       return best;
     }
 
@@ -1866,6 +2255,7 @@
       sh.age = 0;
       s.shotCd = BALANCE.abilities.C.cooldownMs;
       burst(h.x + DX[s.dir] * 0.6, h.y + DY[s.dir] * 0.6, s.pal.light, 5, 3);
+      if (s.isHuman) AudioMgr.play('C');   // pew — one per projectile actually fired
       updateHud();
       return true;
     }
@@ -2038,7 +2428,7 @@
         const x = (Math.random() * COLS) | 0;
         const y = 1 + ((Math.random() * (ROWS - 2)) | 0);
         const i = y * COLS + x;
-        if (OBSTACLE[i] || (settings.ring && RING_MASK[i]) || i === CENTER_IDX || occOwner[i] >= 0) continue;
+        if (OBSTACLE[i] || structureBlocks(i) || i === CENTER_IDX || occOwner[i] >= 0) continue;
         let bad = false;
         for (const b of bombs) if (b.active && Math.hypot(x - b.x, y - b.y) <= b.r + 1.5) { bad = true; break; }
         for (const sp of spores) if (!bad && sp.active && sp.x === x && sp.y === y) bad = true;
@@ -2452,13 +2842,18 @@
       const looks = [[0, -1], [1, 0.2], [0, 1], [-1, 0.2]];
       for (const c of COLORS) {
         out.seg[c] = [segmentSprite(px, PAL[c], false), segmentSprite(px, PAL[c], true)];
-        out.head[c] = looks.map(([lx, ly]) => solidSprite(px * BALANCE.headScale, PAL[c].main, lx, ly, true));
+        out.head[c] = imgReady('char-' + c)
+          ? [0, 1, 2, 3].map(() => svgSprite(IMAGES.img['char-' + c], px * BALANCE.headScale * 1.25))   // supplied artwork, upright
+          : looks.map(([lx, ly]) => solidSprite(px * BALANCE.headScale, PAL[c].main, lx, ly, true));
         out.spore[c] = sporeSprite(px, PAL[c]);
       }
       out.power = moonSprite(px * 1.5);
       out.moonGlow = glowSprite(px * 4, 'rgba(225,232,255,0.5)');
       out.pu = {};
-      for (const L of ['A', 'B', 'C', 'D']) out.pu[L] = powerupSprite(px * 1.75, L);
+      for (const L of ['A', 'B', 'C', 'D']) out.pu[L] = imgReady('pu-' + L) ? svgSprite(IMAGES.img['pu-' + L], px * 1.75 * 1.25) : powerupSprite(px * 1.75, L);
+      out.goldenWhite = imgReady('goldenWhite') ? svgSprite(IMAGES.img.goldenWhite, px * 1.9) : goldenSprite(px * 1.5);
+      out.castleTile = castleTileSprite(px);
+      out.tower = castleTowerSprite(px * 1.7);
       out.heart = {};
       for (const c of COLORS) out.heart[c] = heartSprite(px * 1.3, PAL[c].main);
       out.glow = glowSprite(px * 4, 'rgba(255,214,90,0.6)');
@@ -2573,9 +2968,13 @@
       root.classList.toggle('ag-portrait', portrait);
       root.classList.toggle('ag-landscape', !portrait);
       root.classList.toggle('ag-narrow', W < 640);
+      const tiny = W < 380;               // too narrow for dots + hearts on one line: dots get their own row
+      root.classList.toggle('ag-tiny', tiny);
 
       const hud = Math.round(Math.max(42, Math.min(64, Math.min(W, H * 1.4) * 0.07)));
       root.style.setProperty('--ag-hud', hud + 'px');
+      const hudH = tiny ? Math.round(hud * 1.45) : hud;
+      root.style.setProperty('--ag-hudh', hudH + 'px');
       root.style.setProperty('--ag-bot', Math.round(hud * 1.25) + 'px');
       let side = 0, ctrl = 0, pad = 160;
       if (touchMode) {
@@ -2597,7 +2996,7 @@
       const innerW = W - parseFloat(cst.paddingLeft) - parseFloat(cst.paddingRight);
       const innerH = H - parseFloat(cst.paddingTop) - parseFloat(cst.paddingBottom);
       const sw = innerW - side * 2 - 12;
-      const sh = innerH - hud - Math.round(hud * 1.25) - ctrl - 8 - 2;
+      const sh = innerH - hudH - Math.round(hud * 1.25) - ctrl - 8 - 2;
       const newCs = Math.max(4, Math.min(sw / COLS, sh / ROWS));
       const newDpr = Math.min(3, global.devicePixelRatio || 1);
       // snap cell size so the device-pixel grid stays crisp
@@ -2837,28 +3236,55 @@
       ctx.translate(ox, oy);
       ctx.drawImage(bg, 0, 0, COLS * u, ROWS * u);
 
-      // center ring ("cornucopia") — drawn live because it rises in Phase 2
+      // center structure — the ring ("cornucopia") in phases 2–9, the Red Castle in Phase 10
       let anyRing = false;
+      const castle = settings.castle;
+      if (castle) {
+        ctx.fillStyle = 'rgba(120,20,30,0.16)';     // castle courtyard floor
+        ctx.fillRect((CASTLE.walls[0].x0 + 0.5) * u, (CASTLE.walls[0].y0 + 0.5) * u, (CASTLE.walls[0].x1 - CASTLE.walls[0].x0) * u, (CASTLE.walls[0].y1 - CASTLE.walls[0].y0) * u);
+      }
       for (let i = 0; i < N; i++) {
         if (!OBSTACLE[i]) continue;
         anyRing = true;
-        ctx.drawImage(sprites.tile, ix(i) * u, iy(i) * u, u, u);
+        ctx.drawImage(castle && CASTLE_MASK[i] ? sprites.castleTile : sprites.tile, ix(i) * u, iy(i) * u, u, u);
       }
-      if (anyRing) {
+      if (castle && anyRing) {
+        for (const [tx, ty] of CASTLE.towers) {
+          if (!OBSTACLE[ty * COLS + tx]) continue;
+          const tw = u * 1.7;
+          ctx.drawImage(sprites.tower, (tx + 0.5) * u - tw / 2, (ty + 0.5) * u - tw * 0.78, tw, tw * 1.25);
+        }
+        // pennant over the entrance
+        const ex = (CX + 0.5) * u, ey = (CASTLE.walls[0].y1 + 0.5) * u;
+        ctx.fillStyle = 'rgba(255,214,90,0.5)';
+        for (const [gx, gy] of CASTLE_GAPS) { ctx.beginPath(); ctx.arc((gx + 0.5) * u, (gy + 0.5) * u, u * 0.12, 0, Math.PI * 2); ctx.fill(); }
+        ctx.strokeStyle = 'rgba(255,214,90,0.55)'; ctx.lineWidth = Math.max(1, u * 0.08);
+        ctx.beginPath(); ctx.moveTo(ex - u * 1.6, ey + u * 0.62); ctx.lineTo(ex + u * 1.6, ey + u * 0.62); ctx.stroke();
+      } else if (anyRing) {
         ctx.fillStyle = 'rgba(255,214,90,0.35)';
         for (const [gx, gy] of GAP_POINTS) { ctx.beginPath(); ctx.arc((gx + 0.5) * u, (gy + 0.5) * u, u * 0.12, 0, Math.PI * 2); ctx.fill(); }
       }
 
       // full moon (center growth)
       const pcx = (CX + 0.5) * u, pcy = (CY + 0.5) * u;
-      if (powerAvailable) {
+      if (powerAvailable && settings.castle) {
+        // golden-white mushroom: golden glow, slow shimmer
+        const pulse = 1 + 0.16 * Math.sin(now / 300);
+        const gs = u * 3.4 * pulse;
+        ctx.drawImage(sprites.glow, pcx - gs / 2, pcy - gs / 2, gs, gs);
+        ctx.drawImage(sprites.glow, pcx - gs * 0.35, pcy - gs * 0.35, gs * 0.7, gs * 0.7);
+        const ps = u * 1.9;
+        const bob = Math.sin(now / 260) * u * 0.06;
+        ctx.drawImage(sprites.goldenWhite, pcx - ps / 2, pcy - ps / 2 + bob, ps, ps);
+        if (state === 'playing' && Math.random() < 0.18) sparkle(CX + (Math.random() - 0.5) * 1.2, CY + (Math.random() - 0.5), '#fff1b8', 1);
+      } else if (powerAvailable) {
         const pulse = 1 + 0.1 * Math.sin(now / 420);
         const gs = u * 3.6 * pulse;
         ctx.drawImage(sprites.moonGlow, pcx - gs / 2, pcy - gs / 2, gs, gs);
         const ps = u * 1.5;
         ctx.drawImage(sprites.power, pcx - ps / 2, pcy - ps / 2, ps, ps);
       } else if (state === 'playing' || state === 'paused') {
-        const p = 1 - powerTimer / BALANCE.moon.respawnMs;
+        const p = 1 - powerTimer / (settings.castle ? BALANCE.goldenWhite.respawnMs : BALANCE.moon.respawnMs);
         ctx.save();
         ctx.strokeStyle = 'rgba(230,235,255,0.16)';
         ctx.lineWidth = u * 0.16;
@@ -3063,7 +3489,59 @@
       acc += dt * (watching && state === 'playing' ? 2 : 1);
       let steps = 0;
       while (acc >= STEP_MS && steps < 30) { step(STEP_MS); acc -= STEP_MS; steps++; }
+      if (IMAGES.version !== seenImgVersion) onImagesChanged();
+      if (state === 'loading' && now - loadingStart > LOADING_MS) leaveLoading();
+      AudioMgr.setLevel(musicLevel());
+      AudioMgr.update(dt);
+      updateWisdom(now);
       render(now, Math.min(1, tickAcc / tickMs));
+    }
+
+    // New artwork finished loading: re-rasterize sprites and refresh visible images.
+    function onImagesChanged() {
+      seenImgVersion = IMAGES.version;
+      sprites = null; bg = null; layout();
+      invKey = '';
+      if (screen === 'loading' || screen === 'select') { const keep = wisdomIdx; showScreen(screen); wisdomIdx = keep; }
+      else if ((screen === 'out' || screen === 'over') && !panel.querySelector('.ag-goart') && imgReady('gameOver')) showScreen(screen);
+      updateHud();
+    }
+
+    function spectating() {
+      const h = humanSnake();
+      return watching && state === 'playing' && !screen && !!h && h.state === 'out';
+    }
+
+    function musicLevel() {
+      if (state === 'loading') return 'loading';
+      if (state === 'select') return 'select';
+      if (state === 'paused') return 'paused';
+      if (state === 'over' || screen === 'out' || screen === 'over') return 'gameover';
+      if (spectating()) return 'spectator';
+      return 'playing';
+    }
+
+    // One saying at a time, every 3 s, never the same twice in a row; only on Game Over and while spectating.
+    function pickWisdom() {
+      let i = Math.floor(Math.random() * WISDOM.length);
+      if (WISDOM.length > 1 && i === wisdomIdx) i = (i + 1 + Math.floor(Math.random() * (WISDOM.length - 1))) % WISDOM.length;
+      wisdomIdx = i;
+      return WISDOM[i];
+    }
+    function updateWisdom(now) {
+      const spect = spectating();
+      root.classList.toggle('ag-spectate', spect);
+      const el = (screen === 'out' || screen === 'over') ? panel.querySelector('.ag-quote') : (spect ? wisdomBar : null);
+      if (!el) { wisdomEl = null; return; }
+      if (el !== wisdomEl) {                 // newly shown: start with a fresh saying
+        wisdomEl = el;
+        el.textContent = pickWisdom();
+        el.style.opacity = '1';
+        wisdomAt = now; wisdomPhase = 0;
+        return;
+      }
+      if (wisdomPhase === 0 && now - wisdomAt >= WISDOM_ROTATE_MS - WISDOM_FADE_MS) { el.style.opacity = '0'; wisdomPhase = 1; }
+      else if (wisdomPhase === 1 && now - wisdomAt >= WISDOM_ROTATE_MS) { el.textContent = pickWisdom(); el.style.opacity = '1'; wisdomAt = now; wisdomPhase = 0; }
     }
 
     // ------------------------------------------------------------------
@@ -3073,6 +3551,8 @@
 
     function onKeyDown(e) {
       if (!engaged) return;
+      AudioMgr.unlock();
+      if (state === 'loading') { e.preventDefault(); leaveLoading(); return; }
       const code = e.code;
       const k = e.key;
       const inGame = state === 'playing' || state === 'countdown';
@@ -3117,6 +3597,7 @@
 
     function onPointerDownDoc(e) {
       const inside = root.contains(e.target);
+      if (inside) AudioMgr.unlock();
       if (!inside && engaged && !opts.standalone) {
         engaged = false;
         if (state === 'playing' || state === 'countdown') pause();
@@ -3195,6 +3676,15 @@
     overlay.addEventListener('pointerleave', stopHold);
     overlay.addEventListener('mousedown', (e) => e.preventDefault()); // keep keyboard focus on the game
     pauseBtn.addEventListener('click', () => (state === 'paused' ? resume() : pause()));
+    for (const b of audBtns) {
+      b.addEventListener('mousedown', (e) => e.preventDefault());   // keep keyboard focus on the game
+      b.addEventListener('click', () => {
+        AudioMgr.unlock();
+        if (b.dataset.aud === 'music') AudioMgr.setMusic(!AudioMgr.prefs.music);
+        else AudioMgr.setSfx(!AudioMgr.prefs.sfx);
+        syncAudioButtons();
+      });
+    }
     pauseDim.querySelector('[data-quit]').addEventListener('click', () => action('quit'));
     pauseDim.addEventListener('mousedown', (e) => e.preventDefault());
     pauseBtn.addEventListener('mousedown', (e) => e.preventDefault());
@@ -3233,7 +3723,9 @@
     resetMatchVisuals();
     layout();
     updateHud();
-    showScreen('select');
+    syncAudioButtons();
+    loadingStart = global.performance ? global.performance.now() : 0;
+    if (opts.skipLoading) { state = 'select'; showScreen('select'); } else showScreen('loading');
     rafId = global.requestAnimationFrame(frame);
 
     const instance = {
@@ -3267,6 +3759,8 @@
         deathStats, humanDeaths,
         setNoAI(v) { for (const s of snakes) s.noAI = !!v; },
         setRound(v) { roundNumber = v; applyRound(); },
+        AudioMgr, IMAGES, WISDOM, CASTLE_MASK, get musicLevel() { return musicLevel(); }, leaveLoading, get wisdomIdx() { return wisdomIdx; }, pickWisdom,
+        setObstaclesImmediate,
         powerups, spawnPowerup, heart, spawnHeart, actionPress, activateAbility, setSpaceHeld(v) { spaceHeld = !!v; },
         get powerupTimer() { return powerupTimer; }, set powerupTimer(v) { powerupTimer = v; }, set heartTimer(v) { heartTimer = v; }, get phaseSpores() { return phaseSpores; }, get totalScore() { return totalScore; }, get goalMet() { return goalMet; },
         canAdvance: () => canAdvanceManually(), collectScore, advancePhase, get overtimeSteps() { return overtimeSteps; }, setPhaseTime(v) { phaseTime = v; },
@@ -3312,7 +3806,7 @@
 
   function autoMount() {
     document.querySelectorAll('[data-arena-game]').forEach((el) => {
-      if (!el.__arenaGame) api.mount(el, { standalone: el.hasAttribute('data-standalone'), safeArea: el.hasAttribute('data-standalone') });
+      if (!el.__arenaGame) api.mount(el, { standalone: el.hasAttribute('data-standalone'), safeArea: el.hasAttribute('data-standalone'), assetBase: el.getAttribute('data-asset-base') || undefined });
     });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', autoMount);
