@@ -1,4 +1,4 @@
-# Mushroom Arena (4-player snake battle)
+# MushMash1 (4-player mushroom snake battle)
 
 A rebuild of *MushMash: Roots*: a four-player, snake-style survival arena game. Vanilla HTML5 Canvas + JavaScript with no dependencies. The visible game has no branding.
 
@@ -13,19 +13,19 @@ A rebuild of *MushMash: Roots*: a four-player, snake-style survival arena game. 
 | `tools/build.mjs` | Build: `node tools/build.mjs` regenerates everything in `docs/`. |
 | `tests/run-tests.mjs` | Automated gameplay, mobile and embed tests: `node tests/run-tests.mjs` (needs Playwright). |
 
-Live URL (once GitHub Pages is on): `https://revisionprocess.github.io/mushroom-arena/`
+Live URL (once GitHub Pages is on): `https://revisionprocess.github.io/MushMash1/`
 
 ## Adding it to Squarespace
 
 **Option 1: button that opens the game in a new tab (works on every plan, best on phones)**
-Add a **Button** block and link it to `https://revisionprocess.github.io/mushroom-arena/`. Tick "open in new tab".
+Add a **Button** block and link it to `https://revisionprocess.github.io/MushMash1/`. Tick "open in new tab".
 
 **Option 2: game embedded in the page**
 Add a **Code** block (Squarespace only runs JavaScript in Code blocks on plans that allow custom code) and paste:
 
 ```html
 <div data-arena-game style="width:100%;max-width:1100px;margin:0 auto;"></div>
-<script src="https://revisionprocess.github.io/mushroom-arena/arena-game.js"></script>
+<script src="https://revisionprocess.github.io/MushMash1/arena-game.js"></script>
 ```
 
 Shopify works the same way: paste the snippet into a **Custom Liquid** section, or link a button to the standalone URL.
