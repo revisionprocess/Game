@@ -19,17 +19,7 @@ mkdirSync(out, { recursive: true });
 const assetsOut = join(out, 'assets');
 if (existsSync(assetsOut)) rmSync(assetsOut, { recursive: true });
 cpSync(join(root, 'assets'), assetsOut, { recursive: true, filter: (p) => !p.endsWith('.DS_Store') });
-// Generated (derived, never overwrites a source file): the Phase 10 golden-white mushroom =
-// power-up A artwork with its letter removed and the cap tinted warm white-gold.
-{
-  const a = readFileSync(join(root, 'assets/02 - Mushroom Power-Ups/A.svg'), 'utf8');
-  const letterPaths = a.match(/<path class="cls-1"[^>]*\/>/g) || [];
-  let g = a;
-  for (const lp of letterPaths) g = g.replace(lp, '');
-  g = g.replace(/(\.cls-2\s*\{\s*fill:\s*)#e6e7e8/, '$1#fff4cf');
-  mkdirSync(join(assetsOut, 'generated'), { recursive: true });
-  writeFileSync(join(assetsOut, 'generated/golden-white-mushroom.svg'), g);
-}
+// (The Phase 10 golden key is drawn in code; nothing is generated here.)
 
 const standalone = `<!DOCTYPE html>
 <html lang="en">

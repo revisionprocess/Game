@@ -73,5 +73,10 @@
     "version": 15,
     "date": "2026-12-01",
     "notes": "Phase 10 waves: eliminated rivals return with full lives, stronger each wave"
+  },
+  {
+    "version": 16,
+    "date": "2026-12-01",
+    "notes": "Golden key in the Red Castle; B becomes a persistent player-colored bomb trap"
   }
 ]

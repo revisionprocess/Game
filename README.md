@@ -57,7 +57,7 @@ Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 | `05 - Power-up Sound Effects` | A–D sounds: on pickup and on use. C also plays on every shot fired |
 | `06 - Spore Collection Sound Effects` | Played for each of your own-color spores |
 
-- **Golden-white mushroom:** the build generates `docs/assets/generated/golden-white-mushroom.svg` from A.svg, with the letter removed and the cap tinted. The original file isn't changed.
+- **Golden key:** the Phase 10 treasure is drawn in code (`keySprite`), so no extra asset file is needed.
 
 **Music:** Ode to Joy is a **phase introduction only**. It plays once from the beginning at 25% when:
 - Phase 1 starts (including RESTART)
@@ -125,10 +125,10 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
 - Moving on:
   - increases the phase
   - resets the spore counter to 0
-  - starts a **fresh battle**: all four players go back to their home corners at starting length (3) with full lives (4), and active bombs and shots clear
+  - starts a **fresh battle**: all four players go back to their home corners at starting length (3) with full lives (4), and active bombs, B traps and shots clear
   - keeps your total score
   - raises the difficulty
-- **Phase 10 is the final, endless phase, and it's set in the Red Castle.** The castle has two red walls with corner towers, an 11×11 footprint and 2-cell corridors. The outer entrance is at the bottom and the inner opening is at the top, so you go around to reach the 3×3 chamber holding the **golden-white mushroom** (+3 length, +10 points, respawns like the moon). Its shape is set by `CASTLE_CFG` (layers, entrance sides, opening width; corridor width and chamber size follow from them).
+- **Phase 10 is the final, endless phase, and it's set in the Red Castle.** The castle has two red walls with corner towers, an 11×11 footprint and 2-cell corridors. The outer entrance is at the bottom and the inner opening is at the top, so you go around to reach the 3×3 chamber holding the **golden key** (+3 length, +10 points, respawns after 20 s with a countdown ring, glows and bobs). Its shape is set by `CASTLE_CFG` (layers, entrance sides, opening width; corridor width and chamber size follow from them).
 - In Phase 10 a one-time **FINAL PHASE / SURVIVE AS LONG AS YOU CAN** message appears, and Boredom and rivals keep intensifying every 45 s. There is no Phase 11.
 - **Phase 10 waves:** eliminating all three rivals in Phase 10 doesn't end anything. After 5 s they return to their corners with **full lives** as a new wave ("WAVE 2", "WAVE 3"… on screen and next to the phase number). Each wave they're smarter (hunting, shooting, dodging, seeking power-ups, moved 3 steps up the difficulty curve until it tops out) and start 2 segments longer (up to 15). Each of their lives you take still gives +5. Speed and Boredom are not affected by waves. A new game starts back at wave 1.
 - What each phase introduces:
@@ -150,7 +150,7 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
 - **Full moon** (center): +3 length. It comes back 20 s after someone takes it.
 - **Power-up mushrooms** are white with a gold rim and a big letter. They appear at random safe spots about every 27 s, up to 2 at a time, and fade after 14 s. Picking one up only **stores** it (up to 6). Space uses them one at a time, in order:
   - **A – Invincibility** (8 s): rainbow shimmer. Rivals, shots and Boredom can't hurt you, and you win every bump at no cost. Walls and running into yourself still count.
-  - **B – Bomb:** drops a bomb in your color where you are, with a 2.5 s countdown and a 3.2-cell blast. It hurts rivals the same way Boredom does, but never you. Taking a rival's life with it earns +5.
+  - **B – Bomb Trap:** Space sets a trap in your color where you are: a bomb inside a 3.2-cell circle. It has no timer and stays armed for the rest of the phase (in Phase 10, until it's triggered or the game ends), even if you lose a life or are out and spectating. You and anything your color are always safe inside it. When a vulnerable rival's head enters the circle it explodes once: that rival loses a life, body parts of other rivals inside are blown off (as with Boredom), the owner gets +5 per life the player takes, and the trap disappears. Invincible rivals pass through without setting it off. You can have any number of traps, they can overlap, and one exploding never sets off another. Rivals use B the same way (they set traps down away from others). They try to avoid other colors' traps but sometimes miss one, more often in early phases. Advancing to the next phase, a new game, Restart, Choose Color and returning to the title clear all traps; reaching the goal doesn't.
   - **C – Free Fire** (10 s): tap Space to shoot. Shots are free and sever where they hit.
   - **D – Speed Boost** (8 s): hold Space to move 1.8× faster.
   - While A, C or D is running, Space controls that ability and never uses the next stored one.
@@ -178,7 +178,7 @@ Every balance value is in the **`BALANCE`** block near the top of `src/arena-gam
 | Speed | `baseTickMs`, `gentlePhases`, `tickStepMs`, `minTickMs` |
 | Spores | `spores.max`, `start`, `spawnMs`, `lifeMs` |
 | Boredom | the `bomb.*` group |
-| Power-ups | `moon.*`; `powerups.*` (`intervalMs`, `lifetimeMs`, `maxOnBoard`, `weights`, `inventoryMax`); `abilities.A/B/C/D` (durations, bomb radius and countdown, `speedFactor`, `costsSegment`, `cooldownMs`), `abilities.activationLockMs`; `hearts.*` |
+| Power-ups | `moon.*`; `powerups.*` (`intervalMs`, `lifetimeMs`, `maxOnBoard`, `weights`, `inventoryMax`); `abilities.A/B/C/D` (durations, trap radius and `awareRollMs`, `speedFactor`, `costsSegment`, `cooldownMs`), `abilities.activationLockMs`; `hearts.*` |
 | Look | `headScale` |
 | Assets & castle | `ASSET_FILES` (file mapping), `LOADING_MS` (0 = wait for Enter), `CASTLE_CFG` (center = reward spot, layers, entrance sides, opening width, wall thickness), `BALANCE.goldenWhite` (growth, points, respawn) |
 | Audio | `AUDIO_CFG` (music volume per screen, fade time, loop points, effect volumes, max overlapping voices, preferences key) |

@@ -822,23 +822,99 @@ console.log('\nPhases, scoring & power-ups');
   check('invincible player takes no damage from shots', im.shot.len === im.shot.before && im.shot.lives === 4, im.shot);
   check('invincibility expires (back to normal)', im.expired, im);
 
-  // B: player-colored bomb that hurts rivals, not its owner; credit +5
+  // B: persistent, player-colored proximity trap
   const bomb = await page.evaluate(() => {
     const d = G.debug; d.chooseColor('blue'); d.setRound(4); d.startMatch(); d.skipCountdown(); d.setNoAI(true);
     const [red, blue, yellow, green] = d.snakes; d.freeze(yellow); d.freeze(green); d.clearSpores(); d.clearBombs(); d.bombTimer = 1e9; d.powerupTimer = 1e9;
     red.invMs = 0; blue.invMs = 0; red.lives = 4; blue.lives = 4;
+    const park = () => { d.setBody(red, [[30, 4], [31, 4], [32, 4]], 3); };
+    const out = {};
     blue.inv.push('B'); d.advance(400);
-    d.setBody(blue, [[10, 20], [9, 20], [8, 20]], 0); d.actionPress();
-    const b = d.bombs.find((x) => x.active);
-    const placed = b ? { owner: b.owner && b.owner.color, x: b.x, y: b.y, r: b.r, cd: b.total } : null;
-    // keep blue sitting inside its own bomb, put red's head inside too
+    d.setBody(blue, [[10, 20], [9, 20], [8, 20]], 0); park(); d.actionPress();
+    const traps = () => d.bombs.filter((x) => x.active && x.trap);
+    const b = traps()[0];
+    out.placed = b ? { color: b.color, x: b.x, y: b.y, r: b.r, inv: blue.inv.length } : null;
+    // waits: no timer, no detonation, stays put while the owner sits in it, reverses through it, then leaves
+    for (let t = 0; t < 12000; t += 50) { d.setBody(blue, [[10 + (t / 50 % 3), 20], [9, 20], [8, 20]], 0); park(); d.advance(50); }
+    out.afterWait = { n: traps().length, x: b.x, y: b.y, blue: blue.lives };
+    d.setBody(blue, [[25, 10], [24, 10], [23, 10]], 0); d.advance(2000);
+    out.ownerLeft = traps().length;
+    // owner losing a life doesn't remove it
+    d.loseLife(blue, null, 'test'); d.advance(4500); blue.invMs = 0;
+    d.setBody(blue, [[25, 10], [24, 10], [23, 10]], 0);
+    out.ownerLostLife = { n: traps().length, lives: blue.lives };
+    // an invincible rival passes without setting it off
+    red.lives = 4; red.invMs = 3000; d.setBody(red, [[11, 21], [12, 21], [13, 21]], 2); d.advance(100);
+    out.invincible = { n: traps().length, red: red.lives };
+    park(); d.advance(3200); red.invMs = 0; red.immuneMs = 0;
+    // a vulnerable rival's head inside: boom, one life, +5 to the owner, trap consumed
     const pts0 = d.phaseSpores;
-    for (let t = 0; t < 2800; t += 50) { d.setBody(blue, [[10, 20], [9, 20], [8, 20]], 0); d.setBody(red, [[11, 21], [12, 21], [13, 21]], 1); d.advance(50); if (red.lives < 4) break; }
-    return { placed, blue: blue.lives, red: red.lives, pts: d.phaseSpores - pts0 };
+    d.setBody(red, [[11, 21], [12, 21], [13, 21]], 2); d.advance(50);
+    out.trigger = { red: red.lives, pts: d.phaseSpores - pts0, n: traps().length };
+    d.advance(1500);
+    out.consumed = d.bombs.filter((x) => x.active).length;
+    // two overlapping traps: one trigger takes exactly one life and leaves the other armed
+    d.advance(2500); red.invMs = 0; d.setBody(blue, [[25, 10], [24, 10], [23, 10]], 0);
+    d.placeTrap(blue, 10, 20); d.placeTrap(blue, 13, 20); park();
+    d.advance(100);
+    const r0 = red.lives;
+    d.setBody(red, [[11, 20], [11, 21], [11, 22]], 3); d.advance(50);
+    out.overlap = { lost: r0 - red.lives, left: traps().length };
+    // a rival's trap (AI): its owner is safe, other colors (including the player) set it off
+    d.advance(4000); red.invMs = 0; blue.invMs = 0; d.clearBombs();
+    d.placeTrap(yellow, 20, 22); d.setBody(yellow, [[20, 22], [21, 22], [22, 22]], 2); d.advance(500);
+    out.aiOwnerSafe = { n: traps().length, y: yellow.lives };
+    out.pen = { blue: d.bombPenalty(20, 22, null) > 0, yellowOwn: d.bombPenalty(20, 22, yellow) };
+    blue.lives = 4; blue.invMs = 0;
+    const bl0 = blue.lives;
+    d.setBody(yellow, [[30, 22], [31, 22], [32, 22]], 0);
+    d.setBody(blue, [[21, 23], [22, 23], [23, 23]], 2); d.advance(50);
+    out.aiTrapHitsPlayer = { lost: bl0 - blue.lives, n: traps().length };
+    return out;
   });
-  check('B drops a bomb in the player color with a countdown', bomb.placed && bomb.placed.owner === 'blue' && bomb.placed.cd === 2500, bomb);
-  check('the bomb hurts rivals in range but not its owner', bomb.red === 3 && bomb.blue === 4, bomb);
-  check('a bomb kill counts as the player taking a life (+5)', bomb.pts === 5, bomb);
+  check('B places a trap in the player color at the head; B is used up', bomb.placed && bomb.placed.color === 'blue' && bomb.placed.x === 10 && bomb.placed.y === 20 && bomb.placed.r === 3.2 && bomb.placed.inv === 0, bomb.placed);
+  check('the trap never goes off on its own and the owner is safe inside it', bomb.afterWait.n === 1 && bomb.afterWait.x === 10 && bomb.afterWait.blue === 4, bomb.afterWait);
+  check('the trap stays when its owner moves away or loses a life', bomb.ownerLeft === 1 && bomb.ownerLostLife.n === 1 && bomb.ownerLostLife.lives === 3, bomb);
+  check('an invincible rival passes without setting it off', bomb.invincible.n === 1 && bomb.invincible.red === 4, bomb.invincible);
+  check('a rival entering sets it off: -1 life, +5 to the owner, trap gone', bomb.trigger.red === 3 && bomb.trigger.pts === 5 && bomb.trigger.n === 0 && bomb.consumed === 0, bomb);
+  check('overlapping traps: one trigger takes one life, the other stays armed', bomb.overlap.lost === 1 && bomb.overlap.left === 1, bomb.overlap);
+  check('a rival\'s trap spares its owner and catches the player', bomb.aiOwnerSafe.n === 1 && bomb.aiOwnerSafe.y === 4 && bomb.aiTrapHitsPlayer.lost === 1 && bomb.aiTrapHitsPlayer.n === 0, bomb);
+  check('AI sees other colors\' traps as danger, its own as safe', bomb.pen.blue && bomb.pen.yellowOwn === 0, bomb.pen);
+
+  // trap lifetime across the phase, spectating and new games
+  const life = await page.evaluate(() => {
+    const d = G.debug; d.chooseColor('blue'); d.setRound(2); d.startMatch(); d.skipCountdown(); d.setNoAI(true);
+    const [red, blue, yellow, green] = d.snakes; [red, blue, yellow, green].forEach((s) => d.freeze(s)); d.clearSpores(); d.clearBombs(); d.powerupTimer = 1e9;
+    d.placeTrap(blue, 5, 5); d.placeTrap(red, 35, 20); d.placeTrap(green, 35, 5);
+    const n = () => d.bombs.filter((x) => x.active && x.trap).length;
+    const out = { start: n() };
+    for (let i = 0; i < 30; i++) d.collectScore();
+    d.advance(500); out.goal = { n: n(), can: d.canAdvance() };
+    d.action('advance'); out.next = { round: d.round, n: n() };
+    // Phase 10: traps stay; still there while you spectate
+    d.setRound(10); d.startMatch(); d.skipCountdown(); d.setNoAI(true); d.snakes.forEach((s) => d.freeze(s));
+    d.placeTrap(d.snakes[0], 4, 22); d.placeTrap(d.snakes[1], 30, 8);
+    d.advance(60000); out.p10 = n();
+    const me = d.snakes[1]; me.lives = 1; me.invMs = 0; d.loseLife(me, null, 'test'); d.advance(800);
+    out.spectate = { screen: d.screen, n: n() };
+    d.action('watch'); d.advance(500); out.watching = { screen: d.screen, n: n() };
+    d.goToTitle(); out.title = n();
+    return out;
+  });
+  check('reaching the goal keeps the traps; advancing clears every trap', life.start === 3 && life.goal.n === 3 && life.goal.can && life.next.round === 3 && life.next.n === 0, life);
+  check('Phase 10 traps stay armed (60 s later)', life.p10 === 2, life);
+  check('traps stay while you are out and spectating; leaving clears them', life.spectate.n === 2 && life.watching.n === 2 && life.title === 0, life);
+
+  // AI picks up B, holds it briefly, then sets it down away from rivals
+  const aiB = await page.evaluate(() => {
+    const d = G.debug; d.chooseColor('blue'); d.setRound(5); d.startMatch(); d.skipCountdown(); d.setNoAI(true); d.clearBombs();
+    const y = d.snakes[2]; d.aiCollectPowerup(y, 'B'); y.bombHoldMs = 0;
+    d.snakes.forEach((s) => { if (s !== y) d.setBody(s, [[s.idx * 3, 1], [s.idx * 3 + 1, 1], [s.idx * 3 + 2, 1]], 3); });
+    d.setBody(y, [[20, 20], [21, 20], [22, 20]], 2); d.aiUseBomb(y);
+    const t = d.bombs.find((b) => b.active && b.trap);
+    return { inv: y.inv.length, color: t && t.color };
+  });
+  check('AI rivals set their B down as a trap', aiB.inv === 0 && aiB.color === 'yellow', aiB);
 
   // D: speed boost while holding Space
   const spd = await page.evaluate(() => {
@@ -922,7 +998,7 @@ console.log('\nArtwork, screens, sayings & the Red Castle');
   check('the controls never list the secret (no ↑↓←→ sequence)', !/↑|↓|←|→/.test(home.msg), home.msg);
   check('music level is 70% on color selection', home.level === 'select', home.level);
   const loaded = await page.evaluate(() => Object.keys(G.debug.IMAGES.img).sort());
-  check('all supplied SVGs (and the derived golden-white mushroom) load', loaded.length === 11, loaded);
+  check('all supplied SVGs load', loaded.length === 10, loaded);
   await page.click('.ag-pick[data-color="red"]');
   const sel = await page.evaluate(() => ({ state: G.debug.state, picked: G.debug.pickedColor, cls: document.querySelector('.ag-pick[data-color="red"]').classList.contains('ag-sel'), begin: document.querySelector('.ag-begin:not([hidden])')?.textContent }));
   check('clicking a mushroom selects it (highlighted) without starting', sel.state === 'select' && sel.picked === 'red' && sel.cls && sel.begin === 'PRESS ENTER TO BEGIN', sel);
