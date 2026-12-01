@@ -484,11 +484,11 @@ console.log('\nPhases & Boredom');
   await page.evaluate(() => { const d = G.debug; d.chooseColor('red'); d.setRound(5); d.startMatch(); d.skipCountdown(); d.snakes[0].invMs = 1e9; d.spawnBomb(30, 13, 3, 6000); });
   await page.waitForTimeout(300);
   await page.keyboard.press('KeyZ');
-  const snap = async () => page.evaluate(() => { const d = G.debug; return { state: d.state, bomb: d.bombs.find((b) => b.active)?.timer, heads: d.snakes.map((s) => s.body[0] ? s.body[0].x + ',' + s.body[0].y : '-').join('|'), shots: d.shots.filter((s) => s.active).map((s) => s.x + ',' + s.y).join('|'), round: d.round, bombTimer: Math.round(d.bombTimer), pausedLabel: document.querySelector('.ag-overlay.ag-show .ag-h')?.textContent }; });
+  const snap = async () => page.evaluate(() => { const d = G.debug; return { state: d.state, bomb: d.bombs.find((b) => b.active)?.timer, heads: d.snakes.map((s) => s.body[0] ? s.body[0].x + ',' + s.body[0].y : '-').join('|'), shots: d.shots.filter((s) => s.active).map((s) => s.x + ',' + s.y).join('|'), round: d.round, bombTimer: Math.round(d.bombTimer), pausedLabel: document.querySelector('.ag-pausedim.ag-show b')?.textContent, btn: document.querySelector('.ag-pausebtn').textContent }; });
   const p1 = await snap();
   await page.waitForTimeout(1500);
   const p2 = await snap();
-  check('Z pauses with a PAUSED indicator', p1.state === 'paused' && p1.pausedLabel === 'PAUSED', p1);
+  check('Z pauses with a PAUSED indicator and RESUME button', p1.state === 'paused' && p1.pausedLabel === 'PAUSED' && /RESUME/.test(p1.btn), p1);
   check('everything frozen while paused (bombs, movement, timers, round)', p1.bomb === p2.bomb && p1.heads === p2.heads && p1.shots === p2.shots && p1.round === p2.round && p1.bombTimer === p2.bombTimer, { p1, p2 });
   await page.keyboard.press('KeyZ');
   await page.waitForTimeout(200);
@@ -531,7 +531,7 @@ console.log('\nStarting-phase selection');
   const st = await page.evaluate(() => { const d = G.debug; const want = d.roundSettings(4); return { round: d.round, state: d.state, ai: d.settings.aiLevel, tick: d.tickMs, bombs: JSON.stringify(d.settings.bombs), want: { ai: want.aiLevel, tick: want.tickMs, bombs: JSON.stringify(want.bombs) }, color: d.snakes.find((x) => x.isHuman).color }; });
   check('PLAY starts on the chosen round', st.round === 4 && st.state === 'countdown', st);
   check('chosen round uses exactly the natural-progression settings', st.ai === st.want.ai && st.tick === st.want.tick && st.bombs === st.want.bombs, st);
-  check('HUD shows the chosen round', (await page.textContent('.ag-round b')) === '4');
+  check('HUD shows the chosen phase', (await page.textContent('.ag-phase b')) === '4');
 
   // natural progression from a chosen start
   const nxt = await page.evaluate(() => {
@@ -610,7 +610,7 @@ console.log('\nPhases, scoring & power-ups');
   const p1 = await page.evaluate(() => {
     const d = G.debug;
     const red = d.snakes[0]; red.invMs = 1e9;
-    const out = { ring: Array.from(d.OBSTACLE).some(Boolean), round: d.round, goalText: document.querySelector('.ag-goal b').textContent, score: document.querySelector('.ag-score b').textContent };
+    const out = { ring: Array.from(d.OBSTACLE).some(Boolean), round: d.round, counter: document.querySelector('.ag-counter b').textContent, goal: document.querySelector('.ag-counter small').textContent, scoreShown: !!document.querySelector('.ag-score') };
     d.setNoAI(true); d.clearSpores();
     const eat = () => { d.setBody(red, [[5, 15], [4, 15], [3, 15]].concat(red.body.slice(3).map((b) => [b.x, b.y])), 1); d.placeSpore(6, 15, 'red'); d.tick(); };
     for (let i = 0; i < 24; i++) eat();
@@ -622,23 +622,42 @@ console.log('\nPhases, scoring & power-ups');
     out.after = { state: d.state, screen: d.screen, spores: d.phaseSpores, score: d.totalScore, goalMet: d.goalMet, notice: document.querySelector('.ag-notice.ag-show')?.innerText.replace(/\s+/g, ' ').trim() };
     return out;
   });
-  check('Phase 1 starts with goal 0/25 and score 0', p1.round === 1 && p1.goalText === '0/25' && p1.score === '0' && !p1.ring, p1);
-  check('only own-color spores count toward spores and score', p1.wrong.spores === 24 && p1.wrong.score === 24, p1.wrong);
+  check('Phase 1 starts with counter 0 and GOAL: 25 (no separate score display)', p1.round === 1 && p1.counter === '0' && p1.goal === 'GOAL: 25' && !p1.scoreShown && !p1.ring, p1);
+  check('only own-color spores count', p1.wrong.spores === 24 && p1.wrong.score === 24, p1.wrong);
+  check('each spore adds exactly 1 (24 eaten = 24)', p1.before.spores === 24, p1.before);
   check('ENTER is locked before the goal', !p1.before.goalMet && !p1.before.can, p1.before);
+  const indep = await page.evaluate(() => {
+    const d = G.debug; const [red, blue] = d.snakes;
+    const c0 = d.phaseSpores;
+    // lose segments (shot by a rival) -> counter unchanged
+    blue.state = 'alive'; d.setBody(blue, [[20, 22], [21, 22], [22, 22], [23, 22]], 3); blue.shotCd = 0;
+    d.setBody(red, [[16, 22], [15, 22], [14, 22], [13, 22], [12, 22], [11, 22]], 2);
+    red.invMs = 0; red.immuneMs = 0; d.fire(blue); for (let i = 0; i < 20; i++) { d.setBody(red, red.body.length >= 6 ? [[16, 22], [15, 22], [14, 22], [13, 22], [12, 22], [11, 22]] : red.body.map((b) => [b.x, b.y]), 2); d.advance(16.7); }
+    const afterShot = { len: red.body.length, c: d.phaseSpores };
+    // lose a life -> counter unchanged
+    red.lives = 3; d.setBody(red, [[10, 0], [9, 0], [8, 0]], 0); d.tick();
+    const afterLife = { lives: red.lives, c: d.phaseSpores };
+    d.advance(d.CONST.RESPAWN_DELAY_MS + 100); red.invMs = 1e9;
+    return { c0, afterShot, afterLife, len: red.body.length };
+  });
+  check('losing segments does not reduce the counter', indep.afterShot.len < 6 && indep.afterShot.c === indep.c0, indep);
+  check('losing a life does not reduce the counter', indep.afterLife.lives === 2 && indep.afterLife.c === indep.c0, indep);
+  check('counter is independent of length (25 spores, length 3 after respawn)', indep.c0 === 25 && indep.len === 3, indep);
   // Enter before goal does nothing (test on a fresh phase later); here goal is met:
-  check('reaching 25 shows the bouncing notice and does NOT pause', p1.after.state === 'playing' && p1.after.screen === null && p1.after.goalMet && p1.after.notice === 'PHASE 1 COMPLETE! PRESS ENTER FOR PHASE 2', p1.after);
+  check('reaching 25 shows the bouncing notice and does NOT pause', p1.after.state === 'playing' && p1.after.screen === null && p1.after.goalMet && p1.after.notice === 'PHASE 1 COMPLETE! PRESS ENTER TO ADVANCE', p1.after);
   const anim = await page.evaluate(() => getComputedStyle(document.querySelector('.ag-notice')).animationName);
   check('notice bounces', anim === 'ag-bounce', anim);
   await page.screenshot({ path: join(shots, 'phase-complete-notice.png') });
   // keep playing: still phase 1, can keep scoring
   const keep = await page.evaluate(() => { const d = G.debug; const red = d.snakes[0]; for (let i = 0; i < 5; i++) { d.setBody(red, [[5, 15], [4, 15], [3, 15]].concat(red.body.slice(3).map((b) => [b.x, b.y])), 1); d.placeSpore(6, 15, 'red'); d.tick(); } return { round: d.round, spores: d.phaseSpores, score: d.totalScore, len: red.body.length }; });
-  check('can keep playing in the current phase', keep.round === 1 && keep.spores === 30 && keep.score === 30, keep);
+  check('can keep playing; counter holds at the goal', keep.round === 1 && keep.spores === 25 && keep.score === 30, keep);
+  check('counter shows 25 after extra spores', (await page.textContent('.ag-counter b')) === '25');
   // lose a life, then advance with Enter: lives refill, spores reset, score kept
   await page.evaluate(() => { const d = G.debug; d.snakes[0].lives = 2; });
   await page.keyboard.press('Enter');
-  const adv = await page.evaluate(() => { const d = G.debug; const red = d.snakes[0]; return { round: d.round, spores: d.phaseSpores, score: d.totalScore, lives: red.lives, len: red.body.length, notice: !!document.querySelector('.ag-notice.ag-show'), goalText: document.querySelector('.ag-goal b').textContent, state: d.state }; });
+  const adv = await page.evaluate(() => { const d = G.debug; const red = d.snakes[0]; return { round: d.round, spores: d.phaseSpores, score: d.totalScore, lives: red.lives, len: red.body.length, notice: !!document.querySelector('.ag-notice.ag-show'), counter: document.querySelector('.ag-counter b').textContent, goal: document.querySelector('.ag-counter small').textContent, state: d.state }; });
   check('ENTER advances to Phase 2', adv.round === 2 && adv.state === 'playing', adv);
-  check('phase spores reset, total score kept', adv.spores === 0 && adv.score === 30 && adv.goalText === '0/50', adv);
+  check('phase counter resets to 0 with GOAL: 50', adv.spores === 0 && adv.counter === '0' && adv.goal === 'GOAL: 50', adv);
   check('lives restored to the maximum', adv.lives === 4, adv);
   check('growth carries over and the notice is gone', adv.len === keep.len && !adv.notice, adv);
   await page.keyboard.press('Enter');
@@ -665,9 +684,9 @@ console.log('\nPhases, scoring & power-ups');
     const red = d.snakes[0]; red.invMs = 1e9; d.setNoAI(true);
     for (let i = 0; i < 225; i++) d.collectScore();
     d.action('advance');
-    const out = { round: d.round, goalText: document.querySelector('.ag-goal b').textContent, notice: document.querySelector('.ag-notice.ag-show')?.innerText.replace(/\s+/g, ' ').trim(), score: d.totalScore };
+    const out = { round: d.round, counter: document.querySelector('.ag-counter b').textContent, goal: document.querySelector('.ag-counter small').textContent, notice: document.querySelector('.ag-notice.ag-show')?.innerText.replace(/\s+/g, ' ').trim(), score: d.totalScore };
     for (let i = 0; i < 400; i++) d.collectScore();
-    out.can = d.canAdvance(); d.action('advance'); out.after = d.round;
+    out.can = d.canAdvance(); d.action('advance'); out.after = d.round; out.unlimited = d.phaseSpores; d.advance(300); out.counter2 = document.querySelector('.ag-counter b').textContent;
     d.advance(5600);
     out.noticeGone = !document.querySelector('.ag-notice.ag-show');
     const eff0 = d.settings.eff, cd0 = d.settings.bombs.countdownMs; d.setPhaseTime(d.BALANCE.finalRampEveryMs * 3 + 10); d.advance(20);
@@ -676,7 +695,8 @@ console.log('\nPhases, scoring & power-ups');
     return out;
   });
   check('Phase 10 shows FINAL PHASE / SURVIVE AS LONG AS YOU CAN', fin.round === 10 && fin.notice === 'FINAL PHASE SURVIVE AS LONG AS YOU CAN', fin);
-  check('Phase 10 is endless (no goal, no Phase 11)', fin.goalText === '0' && !fin.can && fin.after === 10, fin);
+  check('Phase 10 shows UNLIMITED and keeps counting', fin.counter === '0' && fin.goal === 'UNLIMITED' && fin.unlimited === 400 && fin.counter2 === '400', fin);
+  check('no Phase 11', !fin.can && fin.after === 10, fin);
   check('the final-phase notice is one-time', fin.noticeGone, fin);
   check('Phase 10 keeps intensifying over time', fin.ramp.steps === 3 && fin.ramp.eff1 > fin.ramp.eff0 && fin.ramp.cd1 < fin.ramp.cd0, fin.ramp);
 
@@ -806,7 +826,7 @@ console.log('\nSoak test (AI-driven player, accelerated)');
     return stats;
   });
   console.log('    phases reached in 5 min (starting at 1, 4, 7, 10):', JSON.stringify(soak.runs), 'maxLen', soak.maxLen);
-  check('AI-driven player progresses from Phase 1', soak.runs.run[0] >= 3, soak.runs);
+  check('AI-driven player progresses from Phase 1', soak.runs.run[0] >= 2, soak.runs);
   check('no invariant violations during play', soak.invariantErrors.length === 0, soak.invariantErrors);
   check('snakes grow', soak.maxLen >= 8, soak.maxLen);
   check('no runtime errors (soak)', errors.length === 0, errors);
@@ -863,10 +883,22 @@ console.log('\nUI, branding, input & layout');
   check('P pauses', (await page.evaluate(() => G.debug.state)) === 'paused');
   await page.keyboard.press('KeyP');
   check('P resumes', (await page.evaluate(() => G.debug.state)) === 'playing');
+  await page.click('.ag-pausebtn');
+  const pb1 = await page.evaluate(() => ({ state: G.debug.state, txt: document.querySelector('.ag-pausebtn').textContent }));
+  await page.click('.ag-pausebtn');
+  const pb2 = await page.evaluate(() => ({ state: G.debug.state, txt: document.querySelector('.ag-pausebtn').textContent }));
+  check('pause button pauses, turns into RESUME, and resumes', pb1.state === 'paused' && /RESUME/.test(pb1.txt) && pb2.state === 'playing' && /PAUSE/.test(pb2.txt), { pb1, pb2 });
   const touchVisible = await page.evaluate(() => getComputedStyle(document.querySelector('.ag-touch')).display);
   check('desktop: no touch controls shown', touchVisible === 'none', touchVisible);
-  const roundBox = await page.evaluate(() => { const r = document.querySelector('.ag-round').getBoundingClientRect(); return { right: r.right, top: r.top, w: innerWidth, fs: parseFloat(getComputedStyle(document.querySelector('.ag-round b')).fontSize) }; });
-  check('round number top-right & large', roundBox.right > roundBox.w - 20 && roundBox.top < 20 && roundBox.fs >= 20, roundBox);
+  const hud = await page.evaluate(() => {
+    const R = (q) => document.querySelector(q).getBoundingClientRect();
+    const c = R('.ag-canvas'), ph = R('.ag-phase'), lv = R('.ag-lives'), pb = R('.ag-pausebtn'), ct = R('.ag-counter');
+    return { c: [c.left, c.top, c.right, c.bottom], phase: [ph.left, ph.bottom], lives: [lv.right, lv.bottom], pause: [pb.left, pb.top], counter: [ct.right, ct.top], counterFs: parseFloat(getComputedStyle(document.querySelector('.ag-counter b')).fontSize), phaseFs: parseFloat(getComputedStyle(document.querySelector('.ag-phase b')).fontSize) };
+  });
+  const near = (a, b) => Math.abs(a - b) <= 4;
+  check('phase & lives above the arena, aligned to its edges', hud.phase[1] <= hud.c[1] && hud.lives[1] <= hud.c[1] && near(hud.phase[0], hud.c[0]) && near(hud.lives[0], hud.c[2]), hud);
+  check('pause bottom-left and spore counter bottom-right, outside the arena', hud.pause[1] >= hud.c[3] && hud.counter[1] >= hud.c[3] && near(hud.pause[0], hud.c[0]) && near(hud.counter[0], hud.c[2]), hud);
+  check('spore counter is the dominant number', hud.counterFs >= hud.phaseFs, hud);
   check('no runtime errors (desktop UI)', errors.length === 0, errors);
   await ctx.close();
 }

@@ -23,5 +23,10 @@
     "version": 5,
     "date": "2026-12-01",
     "notes": "10 phases with spore goals (25\u2013225, then endless), ENTER to advance, score, no difficulty selector"
+  },
+  {
+    "version": 6,
+    "date": "2026-12-01",
+    "notes": "Independent phase spore counter (holds at goal), new HUD: phase + lives on top, pause bottom-left, spore counter bottom-right"
   }
 ]

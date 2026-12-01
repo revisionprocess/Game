@@ -211,27 +211,34 @@
   // SCOPED CSS (injected once)
   // ====================================================================
   const CSS = `
-.ag-root{--ag-hud:56px;--ag-side:0px;--ag-ctrl:0px;position:relative;display:flex;flex-direction:column;width:100%;height:100%;min-height:300px;background:#0b0e13;color:#f4f1ea;font-family:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;outline:none;box-sizing:border-box;line-height:1.25;text-align:left}
+.ag-root{--ag-hud:56px;--ag-bot:64px;--ag-side:0px;--ag-ctrl:0px;position:relative;display:flex;flex-direction:column;justify-content:center;width:100%;height:100%;min-height:300px;background:#0b0e13;color:#f4f1ea;font-family:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;outline:none;box-sizing:border-box;line-height:1.25;text-align:left}
 .ag-root *,.ag-root *::before,.ag-root *::after{box-sizing:border-box;margin:0;padding:0}
 .ag-root.ag-safe{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-.ag-hud{flex:0 0 var(--ag-hud);height:var(--ag-hud);display:flex;align-items:center;gap:8px;padding:0 8px;background:#121821;border-bottom:1px solid rgba(255,255,255,.08)}
-.ag-players{display:flex;gap:6px;flex:1 1 auto;min-width:0;height:100%;align-items:center}
-.ag-chip{position:relative;display:flex;align-items:center;gap:6px;flex:1 1 0;min-width:0;max-width:210px;height:calc(var(--ag-hud) - 12px);padding:0 8px 0 4px;border-radius:12px;background:rgba(255,255,255,.04);border:2px solid transparent;transition:opacity .3s}
-.ag-chip.ag-you{border-color:var(--c);background:rgba(255,255,255,.09)}
-.ag-chip.ag-dead{opacity:.32;filter:grayscale(.7)}
-.ag-chip img{height:calc(var(--ag-hud) - 18px);width:auto;flex:0 0 auto}
-.ag-chip-info{display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0}
-.ag-hearts{display:flex;gap:2px;font-size:calc(var(--ag-hud)*.24);line-height:1;color:var(--c);white-space:nowrap}
-.ag-hearts i{font-style:normal}
-.ag-hearts i.ag-empty{color:rgba(255,255,255,.18)}
-.ag-len{font-size:calc(var(--ag-hud)*.2);font-weight:700;opacity:.8;white-space:nowrap}
-.ag-tag{position:absolute;top:-1px;right:4px;font-size:calc(var(--ag-hud)*.16);font-weight:900;letter-spacing:.08em;color:var(--c)}
-.ag-round{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:calc(var(--ag-hud)*1.35);height:calc(var(--ag-hud) - 10px);padding:0 8px;border-radius:12px;background:#000;border:2px solid rgba(255,255,255,.22);line-height:1}
-.ag-round small{font-size:max(10px,calc(var(--ag-hud)*.17));font-weight:800;letter-spacing:.14em;color:#fff}
-.ag-round b{font-size:calc(var(--ag-hud)*.46);font-weight:900;color:#ffd23f}
-.ag-iconbtn{flex:0 0 auto;width:calc(var(--ag-hud) - 16px);height:calc(var(--ag-hud) - 16px);border-radius:10px;border:2px solid rgba(255,255,255,.2);background:rgba(255,255,255,.05);color:#fff;font:900 calc(var(--ag-hud)*.28) system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center}
-.ag-iconbtn:hover{background:rgba(255,255,255,.12)}
-.ag-stage{position:relative;flex:1 1 auto;min-height:0;display:flex;align-items:center;justify-content:center;padding:6px calc(var(--ag-side) + 6px)}
+.ag-hud,.ag-bottom{display:flex;justify-content:center;padding:0 calc(var(--ag-side) + 6px);background:#121821}
+.ag-hud{flex:0 0 var(--ag-hud);height:var(--ag-hud);border-bottom:1px solid rgba(255,255,255,.08)}
+.ag-bottom{flex:0 0 var(--ag-bot);height:var(--ag-bot);border-top:1px solid rgba(255,255,255,.08)}
+.ag-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;width:var(--ag-cw,100%);max-width:100%;height:100%}
+.ag-phase{display:flex;align-items:baseline;gap:8px;line-height:1}
+.ag-phase small,.ag-lives small{font-size:max(10px,calc(var(--ag-hud)*.24));font-weight:900;letter-spacing:.14em;color:rgba(255,255,255,.8)}
+.ag-phase b{font-size:calc(var(--ag-hud)*.6);font-weight:900;color:#ffd23f;font-variant-numeric:tabular-nums}
+.ag-lives{display:flex;align-items:center;gap:10px;line-height:1}
+.ag-heartrow{display:flex;gap:3px;font-size:calc(var(--ag-hud)*.46);color:var(--c,#ff4b4b)}
+.ag-heartrow i{font-style:normal}
+.ag-heartrow i.ag-empty{color:rgba(255,255,255,.18)}
+.ag-imm{color:#ffd23f;font-weight:900;font-size:calc(var(--ag-hud)*.32)}
+.ag-pausebtn{flex:0 0 auto;height:calc(var(--ag-bot)*.6);min-width:calc(var(--ag-bot)*1.9);padding:0 14px;border-radius:12px;border:2px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#fff;font:900 max(12px,calc(var(--ag-bot)*.2)) system-ui,sans-serif;letter-spacing:.08em;cursor:pointer;white-space:nowrap}
+.ag-pausebtn:hover{background:rgba(255,255,255,.14)}
+.ag-pausebtn.ag-paused{background:#ffd23f;border-color:#ffd23f;color:#1a1305}
+.ag-counter{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;line-height:.95;text-align:right}
+.ag-counter b{font-size:calc(var(--ag-bot)*.6);font-weight:900;color:#fff;font-variant-numeric:tabular-nums}
+.ag-counter small{font-size:max(10px,calc(var(--ag-bot)*.16));font-weight:800;letter-spacing:.14em;color:rgba(255,255,255,.7);margin-top:2px}
+.ag-counter.ag-met b{color:#ffd23f}
+.ag-pausedim{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(6,8,12,.62);opacity:0;visibility:hidden;transition:opacity .2s,visibility 0s linear .2s;z-index:4}
+.ag-pausedim.ag-show{opacity:1;visibility:visible;transition:opacity .2s}
+.ag-pausedim b{font-size:clamp(28px,6vw,56px);font-weight:900;letter-spacing:.16em}
+.ag-pausedim span{font-size:13px;opacity:.75;text-align:center;padding:0 12px}
+.ag-pausedim button{margin-top:6px;padding:8px 18px;border-radius:999px;border:2px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font:800 14px system-ui,sans-serif;cursor:pointer}
+.ag-stage{position:relative;flex:0 0 auto;min-height:0;display:flex;align-items:center;justify-content:center;padding:4px calc(var(--ag-side) + 6px)}
 .ag-canvas{display:block;border-radius:8px;box-shadow:0 0 0 2px rgba(255,255,255,.08),0 10px 40px rgba(0,0,0,.5)}
 .ag-toast{position:absolute;left:50%;top:14px;transform:translate(-50%,-6px);max-width:86%;padding:6px 14px;border-radius:999px;background:rgba(0,0,0,.72);font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transition:opacity .25s,transform .25s;pointer-events:none}
 .ag-toast.ag-show{opacity:1;transform:translate(-50%,0)}
@@ -266,14 +273,6 @@
 .ag-rs-val{min-width:150px;font-size:22px;font-weight:900;letter-spacing:.08em}
 .ag-rs-val b{color:#ffd23f;font-size:34px;margin-left:6px}
 .ag-rs-info{font-size:12px;opacity:.7;margin-top:6px;min-height:15px}
-.ag-goal{flex:0 0 auto;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:3px;min-width:calc(var(--ag-hud)*1.5);height:calc(var(--ag-hud) - 10px);padding:0 8px;border-radius:12px;background:rgba(255,255,255,.05);line-height:1;text-align:center}
-.ag-goal small{font-size:max(9px,calc(var(--ag-hud)*.15));font-weight:800;letter-spacing:.12em;opacity:.8}
-.ag-goal b{font-size:calc(var(--ag-hud)*.3);font-weight:900}
-.ag-goal i{display:block;height:4px;border-radius:2px;background:rgba(255,255,255,.15);overflow:hidden}
-.ag-goal i span{display:block;height:100%;width:0;background:#37d06e;transition:width .2s}
-.ag-goal.ag-met i span{background:#ffd23f}
-.ag-goal.ag-met b{color:#ffd23f}
-.ag-score b{color:#fff}
 .ag-notice{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 20px;border-radius:16px;background:rgba(12,14,20,.82);border:2px solid #ffd23f;box-shadow:0 6px 24px rgba(0,0,0,.45);text-align:center;white-space:nowrap;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s,visibility 0s linear .25s;z-index:3}
 .ag-notice.ag-show{opacity:1;visibility:visible;transition:opacity .25s;animation:ag-bounce 1.1s ease-in-out infinite}
 .ag-notice.ag-tap{pointer-events:auto;cursor:pointer}
@@ -285,27 +284,15 @@
 @media (prefers-reduced-motion:reduce){.ag-notice.ag-show{animation:none}}
 .ag-narrow .ag-notice b{font-size:16px}
 .ag-narrow .ag-notice span{font-size:11px}
-.ag-nextbtn{flex:0 0 auto;height:calc(var(--ag-hud) - 16px);padding:0 12px;border-radius:10px;border:2px solid #37d06e;background:rgba(55,208,110,.15);color:#fff;font:900 calc(var(--ag-hud)*.22) system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.ag-nextbtn{flex:0 0 auto;height:calc(var(--ag-bot)*.6);padding:0 14px;border-radius:12px;border:2px solid #ffd23f;background:rgba(255,210,63,.15);color:#fff;font:900 max(12px,calc(var(--ag-bot)*.2)) system-ui,sans-serif;cursor:pointer;white-space:nowrap}
 .ag-nextbtn[hidden]{display:none}
-.ag-imm{color:#ffd23f;font-weight:900}
-.ag-narrow .ag-goal{min-width:0;padding:0 5px}
-.ag-narrow .ag-goal small{display:none}
-.ag-narrow .ag-score small{display:block;font-size:8px;letter-spacing:.06em}
-.ag-narrow .ag-nextbtn{padding:0 6px}
+.ag-narrow .ag-nextbtn{padding:0 8px}
+.ag-narrow .ag-phase small,.ag-narrow .ag-lives small{letter-spacing:.08em}
 .ag-win{font-size:40px;font-weight:900;margin:4px 0 2px}
-.ag-narrow .ag-hud{gap:4px;padding:0 4px}
-.ag-narrow .ag-players{gap:3px}
-.ag-narrow .ag-chip{padding:0 4px;gap:0;border-color:rgba(255,255,255,.06);border-left:4px solid var(--c);justify-content:center}
-.ag-narrow .ag-chip.ag-you{border-color:var(--c)}
-.ag-narrow .ag-chip img{display:none}
-.ag-narrow .ag-chip-info{align-items:center}
-.ag-narrow .ag-hearts{font-size:11px;gap:1px}
-.ag-narrow .ag-len{font-size:11px}
-.ag-narrow .ag-tag{display:none}
 .ag-touch{display:none}
 .ag-touchmode .ag-touch{display:flex;justify-content:space-between;align-items:center;pointer-events:none}
 .ag-touchmode .ag-touch>*{pointer-events:auto}
-.ag-touchmode.ag-portrait .ag-touch{position:relative;flex:0 0 var(--ag-ctrl);height:var(--ag-ctrl);padding:0 max(18px,6%) 8px}
+.ag-touchmode.ag-portrait .ag-touch{position:relative;flex:1 0 var(--ag-ctrl);min-height:var(--ag-ctrl);padding:0 max(18px,6%) 8px}
 .ag-touchmode.ag-landscape .ag-touch{position:absolute;left:0;right:0;bottom:0;top:var(--ag-hud);align-items:flex-end;padding:0 10px 14px}
 .ag-dpad{position:relative;width:var(--ag-pad,160px);height:var(--ag-pad,160px);border-radius:50%;background:rgba(255,255,255,.06);border:2px solid rgba(255,255,255,.12);touch-action:none}
 .ag-dpad span{position:absolute;width:34%;height:34%;border-radius:22%;background:rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.75);font-size:calc(var(--ag-pad,160px)*.14);transition:background .06s}
@@ -622,15 +609,17 @@
     root.tabIndex = 0;
     if (opts.safeArea) root.classList.add('ag-safe');
     root.innerHTML = `
-      <div class="ag-hud">
-        <div class="ag-players"></div>
-        <div class="ag-goal" aria-label="Phase spores"><small>SPORES</small><b>0/25</b><i><span></span></i></div>
-        <div class="ag-goal ag-score" aria-label="Total score"><small>SCORE</small><b>0</b></div>
-        <button class="ag-nextbtn" tabindex="-1" hidden>PHASE 2 ▸</button>
-        <button class="ag-iconbtn ag-pausebtn" tabindex="-1" aria-label="Pause">II</button>
-        <div class="ag-round" aria-label="Phase"><small>PHASE</small><b>1</b></div>
-      </div>
-      <div class="ag-stage"><canvas class="ag-canvas"></canvas><div class="ag-toast"></div><div class="ag-notice" role="status"><b></b><span></span></div></div>
+      <div class="ag-hud"><div class="ag-bar">
+        <div class="ag-phase" aria-label="Phase"><small>PHASE</small><b>1</b></div>
+        <div class="ag-lives" aria-label="Lives"><small>LIVES</small><span class="ag-heartrow"></span><span class="ag-imm"></span></div>
+      </div></div>
+      <div class="ag-stage"><canvas class="ag-canvas"></canvas><div class="ag-toast"></div><div class="ag-notice" role="status"><b></b><span></span></div>
+        <div class="ag-pausedim"><b>PAUSED</b><span class="ag-pausehint"></span><button tabindex="-1" data-quit>Quit game</button></div></div>
+      <div class="ag-bottom"><div class="ag-bar">
+        <button class="ag-pausebtn" tabindex="-1">❚❚ PAUSE</button>
+        <button class="ag-nextbtn" tabindex="-1" hidden>NEXT PHASE ▸</button>
+        <div class="ag-counter" aria-label="Spores this phase"><b>0</b><small>GOAL: 25</small></div>
+      </div></div>
       <div class="ag-touch">
         <div class="ag-dpad"><span class="ag-u">▲</span><span class="ag-r">▶</span><span class="ag-d">▼</span><span class="ag-l">◀</span></div>
         <button class="ag-fire" tabindex="-1">FIRE</button>
@@ -639,8 +628,9 @@
     container.appendChild(root);
 
     const $ = (sel) => root.querySelector(sel);
-    const hudPlayers = $('.ag-players');
-    const roundEl = $('.ag-round b');
+    const roundEl = $('.ag-phase b');
+    const heartsEl = $('.ag-heartrow');
+    const immEl = $('.ag-imm');
     const stage = $('.ag-stage');
     const canvas = $('.ag-canvas');
     const ctx = canvas.getContext('2d');
@@ -651,9 +641,10 @@
     const dpadArrows = [$('.ag-u'), $('.ag-r'), $('.ag-d'), $('.ag-l')];
     const fireBtn = $('.ag-fire');
     const pauseBtn = $('.ag-pausebtn');
-    const goalEl = $('.ag-goal b');
-    const goalBar = $('.ag-goal i span');
-    const scoreEl = $('.ag-score b');
+    const counterBox = $('.ag-counter');
+    const counterEl = $('.ag-counter b');
+    const goalEl = $('.ag-counter small');
+    const pauseDim = $('.ag-pausedim');
     const noticeEl = $('.ag-notice');
     const nextBtn = $('.ag-nextbtn');
 
@@ -754,46 +745,27 @@
     // ------------------------------------------------------------------
     // HUD
     // ------------------------------------------------------------------
-    function buildHud() {
-      hudPlayers.innerHTML = '';
-      for (const s of snakes) {
-        const chip = document.createElement('div');
-        chip.className = 'ag-chip';
-        chip.style.setProperty('--c', s.pal.main);
-        chip.innerHTML = `<img alt="" src="${ICONS[s.color]}"><div class="ag-chip-info"><div class="ag-hearts"></div><div class="ag-len"></div></div><span class="ag-tag"></span>`;
-        hudPlayers.appendChild(chip);
-        s.hud = { chip, hearts: chip.querySelector('.ag-hearts'), len: chip.querySelector('.ag-len'), tag: chip.querySelector('.ag-tag'), key: '' };
-      }
-    }
-
+    let hudKey = '';
     function updateHud() {
-      for (const s of snakes) {
-        const len = s.state === 'alive' ? s.body.length : 0;
-        const imm = s.immuneMs > 0 ? Math.ceil(s.immuneMs / 1000) : 0;
-        const key = `${s.lives}|${len}|${s.isHuman}|${s.state}|${imm}`;
-        if (key === s.hud.key) continue;
-        s.hud.key = key;
-        let h = '';
-        for (let i = 0; i < Math.max(START_LIVES, s.lives); i++) h += `<i class="${i < s.lives ? '' : 'ag-empty'}">♥</i>`;
-        s.hud.hearts.innerHTML = h;
-        const lenText = s.state === 'out' ? 'OUT' : (s.state === 'respawn' ? '…' : (root.classList.contains('ag-narrow') ? `×${len}` : `Length ${len}`));
-        s.hud.len.innerHTML = imm ? `<span class="ag-imm">★${imm}</span> ${lenText}` : lenText;
-        s.hud.chip.classList.toggle('ag-you', s.isHuman);
-        s.hud.chip.classList.toggle('ag-dead', s.state === 'out');
-        s.hud.tag.textContent = s.isHuman ? 'YOU' : '';
-      }
-      const r = String(roundNumber);
-      if (roundEl.textContent !== r) roundEl.textContent = r;
+      const h = humanSnake();
+      const lives = h ? h.lives : START_LIVES;
+      const imm = h && h.immuneMs > 0 ? Math.ceil(h.immuneMs / 1000) : 0;
       const finite = Number.isFinite(settings.goal);
-      const goalText = finite ? `${Math.min(phaseSpores, settings.goal)}/${settings.goal}` : String(phaseSpores);
-      if (goalEl.textContent !== goalText) goalEl.textContent = goalText;
-      goalBar.style.width = (finite ? Math.min(100, (phaseSpores / settings.goal) * 100) : 100) + '%';
-      goalBar.parentNode.parentNode.classList.toggle('ag-met', goalMet);
-      const sc = String(totalScore);
-      if (scoreEl.textContent !== sc) scoreEl.textContent = sc;
+      const key = `${roundNumber}|${lives}|${imm}|${phaseSpores}|${settings.goal}|${goalMet}|${h ? h.color : ''}`;
+      if (key !== hudKey) {
+        hudKey = key;
+        roundEl.textContent = String(roundNumber);
+        let hs = '';
+        for (let i = 0; i < Math.max(START_LIVES, lives); i++) hs += `<i class="${i < lives ? '' : 'ag-empty'}">♥</i>`;
+        heartsEl.innerHTML = hs;
+        if (h) heartsEl.style.setProperty('--c', h.pal.main);
+        immEl.textContent = imm ? `★ ${imm}` : '';
+        counterEl.textContent = String(phaseSpores);
+        goalEl.textContent = finite ? `GOAL: ${settings.goal}` : 'UNLIMITED';
+        counterBox.classList.toggle('ag-met', goalMet);
+      }
       const showNext = canAdvanceManually();
       if (nextBtn.hidden === showNext) nextBtn.hidden = !showNext;
-      if (showNext) { const t = `PHASE ${roundNumber + 1} ▸`; if (nextBtn.textContent !== t) nextBtn.textContent = t; }
       updateNotice();
       const human = humanSnake();
       fireBtn.classList.toggle('ag-empty', !!human && (human.state !== 'alive' || human.body.length < 2));
@@ -895,10 +867,6 @@
           </ul>
           <div class="ag-keys" style="margin-bottom:0">${controlsText()}</div>`;
       }
-      if (name === 'pause') {
-        return `<div class="ag-h" style="font-size:34px;letter-spacing:.12em">PAUSED</div><div class="ag-sub">Phase ${roundNumber} · Score ${totalScore}</div><div class="ag-keys">${controlsText()}</div>
-          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="resume">RESUME</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="quit">Quit game</button></div>`;
-      }
       if (name === 'out') {
         return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}" style="filter:grayscale(.8);opacity:.7"><div class="ag-h">Game over</div>
           <div class="ag-win" style="color:#ffd23f;font-size:34px">Score ${totalScore}</div>
@@ -927,7 +895,7 @@
     function action(act, color) {
       if (act === 'pick') { chooseColor(color); return; }
       if (act === 'start') { startRun(startRound); return; }
-      if (act === 'select' || act === 'quit') { newRun(); state = 'select'; resetMatchVisuals(); showScreen('select'); return; }
+      if (act === 'select' || act === 'quit') { setPausedUI(false); newRun(); state = 'select'; resetMatchVisuals(); showScreen('select'); return; }
       if (act === 'resume') { resume(); return; }
       if (act === 'newgame' || act === 'again') { startRun(startRound); return; }
       if (act === 'watch') { watching = true; showScreen(null); return; }
@@ -981,7 +949,7 @@
       if (canAdvanceManually()) {
         key = 'next' + roundNumber + touchMode;
         title = `PHASE ${roundNumber} COMPLETE!`;
-        sub = touchMode ? `TAP HERE FOR PHASE ${roundNumber + 1}` : `PRESS ENTER FOR PHASE ${roundNumber + 1}`;
+        sub = touchMode ? 'TAP HERE TO ADVANCE' : 'PRESS ENTER TO ADVANCE';
       } else if (finalNoticeMs > 0 && state === 'playing') {
         key = 'final'; title = 'FINAL PHASE'; sub = 'SURVIVE AS LONG AS YOU CAN'; cls = 'ag-final';
       }
@@ -1094,6 +1062,7 @@
       humanOutShown = false;
       watching = false;
       pausedFrom = null;
+      setPausedUI(false);
       shakeMs = 0;
       stopHold();
       countdownMs = 3000;
@@ -1106,17 +1075,25 @@
       engaged = true;
     }
 
+    function setPausedUI(on) {
+      pauseDim.classList.toggle('ag-show', on);
+      pauseBtn.classList.toggle('ag-paused', on);
+      pauseBtn.textContent = on ? '▶ RESUME' : '❚❚ PAUSE';
+      if (on) pauseDim.querySelector('.ag-pausehint').textContent = controlsText();
+    }
+
     function pause() {
       if (state !== 'playing' && state !== 'countdown') return;
       pausedFrom = state;
       state = 'paused';
-      showScreen('pause');
+      setPausedUI(true);
     }
 
     function resume() {
       if (state !== 'paused') return;
       state = pausedFrom || 'playing';
       pausedFrom = null;
+      setPausedUI(false);
       // Restore the "out" prompt if the human was already eliminated and not watching.
       const h = humanSnake();
       showScreen(h && h.state === 'out' && !watching ? 'out' : null);
@@ -1417,7 +1394,7 @@
 
     // A qualifying (own-color) spore: counts toward this phase's goal and the total score.
     function collectScore() {
-      phaseSpores++;
+      if (!Number.isFinite(settings.goal) || phaseSpores < settings.goal) phaseSpores++;   // holds at the goal until you advance
       totalScore++;
       if (!goalMet && phaseSpores >= settings.goal) {
         goalMet = true;
@@ -2257,10 +2234,11 @@
       root.classList.toggle('ag-touchmode', touchMode);
       root.classList.toggle('ag-portrait', portrait);
       root.classList.toggle('ag-landscape', !portrait);
-      if (root.classList.contains('ag-narrow') !== (W < 640)) { root.classList.toggle('ag-narrow', W < 640); for (const sn of snakes) if (sn.hud) sn.hud.key = ''; updateHud(); }
+      root.classList.toggle('ag-narrow', W < 640);
 
       const hud = Math.round(Math.max(42, Math.min(64, Math.min(W, H * 1.4) * 0.07)));
       root.style.setProperty('--ag-hud', hud + 'px');
+      root.style.setProperty('--ag-bot', Math.round(hud * 1.25) + 'px');
       let side = 0, ctrl = 0, pad = 160;
       if (touchMode) {
         if (portrait) {
@@ -2275,8 +2253,13 @@
       root.style.setProperty('--ag-ctrl', ctrl + 'px');
       root.style.setProperty('--ag-pad', pad + 'px');
 
-      const sw = stage.clientWidth - side * 2 - 12;
-      const sh = stage.clientHeight - 12;
+      // size the arena from the space left after the top bar, bottom bar and (portrait) touch controls,
+      // so both bars sit right against the arena's edges
+      const cst = global.getComputedStyle(root);
+      const innerW = W - parseFloat(cst.paddingLeft) - parseFloat(cst.paddingRight);
+      const innerH = H - parseFloat(cst.paddingTop) - parseFloat(cst.paddingBottom);
+      const sw = innerW - side * 2 - 12;
+      const sh = innerH - hud - Math.round(hud * 1.25) - ctrl - 8 - 2;
       const newCs = Math.max(4, Math.min(sw / COLS, sh / ROWS));
       const newDpr = Math.min(3, global.devicePixelRatio || 1);
       // snap cell size so the device-pixel grid stays crisp
@@ -2291,6 +2274,7 @@
         bg = buildBackground();
         sprites = buildSprites();
       }
+      root.style.setProperty('--ag-cw', Math.round(COLS * cs) + 'px');
     }
 
     // interpolated segment position
@@ -2832,6 +2816,8 @@
     overlay.addEventListener('pointerleave', stopHold);
     overlay.addEventListener('mousedown', (e) => e.preventDefault()); // keep keyboard focus on the game
     pauseBtn.addEventListener('click', () => (state === 'paused' ? resume() : pause()));
+    pauseDim.querySelector('[data-quit]').addEventListener('click', () => action('quit'));
+    pauseDim.addEventListener('mousedown', (e) => e.preventDefault());
     pauseBtn.addEventListener('mousedown', (e) => e.preventDefault());
     nextBtn.addEventListener('click', () => action('advance'));
     noticeEl.addEventListener('pointerdown', (e) => { if (canAdvanceManually()) { e.preventDefault(); e.stopPropagation(); action('advance'); } });
@@ -2866,7 +2852,6 @@
     // BOOT
     // ------------------------------------------------------------------
     if (!touchMode && global.matchMedia && global.matchMedia('(hover: none) and (pointer: coarse)').matches) touchMode = true;
-    buildHud();
     resetMatchVisuals();
     layout();
     updateHud();

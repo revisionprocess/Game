@@ -40,8 +40,8 @@ Embed safety: all CSS is scoped under `.ag-root`, and the only global is `window
 Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 
 ## Controls
-- **Desktop:** Arrow keys or WASD to steer, including turning straight around. Space fires. **ENTER** moves to the next phase once you've reached the goal. **Z** (or P / Esc) pauses and resumes. 1–4 picks a color.
-- **Touch** (switches on automatically): a D-pad for the left thumb (or swipe the arena) and a FIRE button for the right thumb. To move on, tap the bouncing **PHASE COMPLETE** banner or the **PHASE N ▸** button at the top.
+- **Desktop:** Arrow keys or WASD to steer, including turning straight around. Space fires. **ENTER** moves to the next phase once you've reached the goal. **Z** (or P / Esc), or the PAUSE button under the arena, pauses and resumes. 1–4 picks a color.
+- **Touch** (switches on automatically): a D-pad for the left thumb (or swipe the arena) and a FIRE button for the right thumb. To move on, tap the bouncing **PHASE COMPLETE** banner or the **NEXT PHASE ▸** button under the arena.
 
 ## Setup
 **Choose a color → starting phase (− PHASE N +, from 1 to 10; Phase 1 is the default) → PLAY.** There are no difficulty settings: difficulty comes from the phase.
@@ -54,13 +54,20 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
 |---|---|---|---|---|---|---|---|---|---|---|
 | Spore goal | 25 | 50 | 75 | 100 | 125 | 150 | 175 | 200 | 225 | endless |
 
-- **Phase spores** (top bar, "SPORES 12/25") count your own-color spores in this phase.
-- **Score** counts them for the whole game.
-- Wrong-color spores and the full moon don't count toward either.
-- Reaching the goal **doesn't** move you on and doesn't pause the game. A bouncing **PHASE N COMPLETE! / PRESS ENTER FOR PHASE N+1** banner appears, and you can press ENTER whenever you like, or keep playing and scoring.
+- **Screen layout** (everything sits outside the arena):
+  - Top: **PHASE** on the left, **LIVES** (hearts) on the right. A ★ timer appears there while you're immune.
+  - Below the arena: the **PAUSE** button on the left (it turns into RESUME while paused) and the big **spore counter** on the right, with **GOAL: 25** under it. In Phase 10 it says **UNLIMITED** instead.
+- **The spore counter** is its own number, separate from your length.
+  - Every phase starts it at 0.
+  - Each of your own-color spores adds exactly 1.
+  - Losing segments or a life never lowers it.
+  - It stops at the goal until you advance. In Phase 10 it keeps counting.
+- Your **total score** (every own-color spore in the game) is kept separately and shown on the Game Over screen.
+- Wrong-color spores and the full moon count toward neither.
+- Reaching the goal **doesn't** move you on and doesn't pause the game. A bouncing **PHASE N COMPLETE! / PRESS ENTER TO ADVANCE** banner appears, and you can press ENTER whenever you like, or keep playing and scoring.
 - Moving on:
   - increases the phase
-  - resets the phase spores to 0
+  - resets the spore counter to 0
   - **refills your lives to 4**
   - keeps your score and length
   - raises the difficulty
