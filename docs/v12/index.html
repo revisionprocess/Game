@@ -370,9 +370,27 @@
 .ag-narrow .ag-notice span{font-size:11px}
 .ag-overlay.ag-full{top:0;z-index:9;background:#0b0e13;padding:0}
 .ag-loadimg{display:block;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain}
-.ag-loadwrap{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:100%;cursor:pointer}
+.ag-loadwrap{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;padding:16px;cursor:pointer}
+.ag-loadwrap .ag-loadimg{max-height:calc(100% - 70px)}
 .ag-loadhint{position:absolute;left:0;right:0;bottom:14px;text-align:center;font-size:12px;letter-spacing:.14em;color:rgba(255,255,255,.55);animation:ag-pulse 1.6s ease-in-out infinite}
 @keyframes ag-pulse{0%,100%{opacity:.35}50%{opacity:.85}}
+.ag-controls{position:relative;flex:0 0 auto;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px 14px;max-width:min(760px,100%);padding:0 10px;font:800 clamp(11px,1.5vw,13px) system-ui,sans-serif;letter-spacing:.08em;color:rgba(255,255,255,.72);text-align:center}
+.ag-controls span{white-space:nowrap}
+.ag-ovaudio{display:none;gap:8px;--ag-bot:64px}
+.ag-touchmode.ag-portrait .ag-ovaudio{display:flex}
+.ag-touchmode.ag-portrait .ag-audio{z-index:auto}
+.ag-overlay.ag-full .ag-ovaudio{display:none}
+.ag-controls kbd{display:inline-block;margin-right:6px;padding:3px 7px;border-radius:6px;border:1px solid rgba(255,255,255,.3);border-bottom-width:3px;background:rgba(255,255,255,.08);color:#fff;font:900 1em system-ui,sans-serif;letter-spacing:.04em}
+.ag-controls i{font-style:normal;opacity:.35}
+.ag-pick.ag-sel{border-color:var(--c);background:rgba(255,255,255,.14);transform:translateY(-4px);box-shadow:0 0 0 3px var(--c),0 10px 24px rgba(0,0,0,.4)}
+.ag-pick .ag-check{font:900 11px system-ui,sans-serif;letter-spacing:.12em;color:var(--c);min-height:13px}
+.ag-begin{display:block;margin:14px auto 2px;padding:10px 22px;border:none;border-radius:999px;background:transparent;color:#ffd23f;font:900 clamp(15px,2vw,19px) system-ui,sans-serif;letter-spacing:.14em;cursor:pointer;animation:ag-pulse 1.4s ease-in-out infinite}
+.ag-begin[hidden]{display:none}
+.ag-hintbelow{flex:0 0 auto;margin-top:16px;text-align:center;font:900 clamp(15px,2.2vw,20px) system-ui,sans-serif;letter-spacing:.16em;color:#ffd23f;animation:ag-pulse 1.4s ease-in-out infinite;visibility:hidden}
+.ag-hintbelow.ag-ready{visibility:visible}
+.ag-goquote{margin:6px auto 14px;max-width:520px;font-size:clamp(13px,1.8vw,16px);font-style:italic;line-height:1.4;color:#f2f2f3}
+.ag-gobtns .ag-btn{min-width:140px}
+.ag-gobtns .ag-btn[disabled]{opacity:.35;cursor:default;transform:none;box-shadow:0 4px 0 rgba(0,0,0,.4)}
 .ag-castle-msg{position:relative;flex:0 0 auto;max-width:100%;text-align:center;font-size:clamp(14px,2.2vw,19px);font-style:italic;font-weight:600;letter-spacing:.06em;color:#f0b9b0;text-shadow:0 0 12px rgba(225,60,60,.55),0 1px 2px rgba(0,0,0,.8);pointer-events:none}
 .ag-goart{position:relative;width:min(560px,100%);margin:0 auto 10px}
 .ag-goart img{display:block;width:100%;height:auto;border-radius:10px}
@@ -1127,7 +1145,7 @@
         <div class="ag-dpad"><span class="ag-u">▲</span><span class="ag-r">▶</span><span class="ag-d">▼</span><span class="ag-l">◀</span></div>
         <button class="ag-fire" tabindex="-1">ACTION</button>
       </div>
-      <div class="ag-overlay"><div class="ag-panel"></div><div class="ag-castle-msg">Can you make it to the Red Castle?</div></div>`;
+      <div class="ag-overlay"><div class="ag-panel"></div><div class="ag-controls"></div><div class="ag-ovaudio"></div></div>`;
     container.appendChild(root);
 
     const $ = (sel) => root.querySelector(sel);
@@ -1152,6 +1170,7 @@
     const noticeEl = $('.ag-notice');
     const invEl = $('.ag-inv');
     const wisdomBar = $('.ag-wisdombar');
+    root.querySelector('.ag-ovaudio').innerHTML = root.querySelector('.ag-audio').innerHTML;   // portrait phones: menus carry their own copy
     const audBtns = Array.from(root.querySelectorAll('.ag-audbtn'));
     function syncAudioButtons() {
       for (const b of audBtns) {
@@ -1170,7 +1189,11 @@
     let wisdomEl = null, wisdomIdx = -1, wisdomAt = 0, wisdomPhase = 0;
     let gameOverMusicDone = false;     // Game Over plays Ode to Joy once per game
     let secretProgress = 0;            // how much of SECRET_SEQUENCE has been typed (loading screen only)
-    let secretArmed = false;           // code entered before a color was chosen: the color pick starts SECRET_PHASE
+    let secretArmed = false;           // (legacy) no longer used: the code now needs a color picked first
+    let pickedColor = null;            // color highlighted on the character-selection screen (not started yet)
+    let selectEnteredAt = 0;           // guards against one Enter press going through two screens
+    let loadingReadyAt = 0;            // when the loading screen may be continued
+    let gameOverQuote = '';            // the one static saying for this Game Over
     let ignoreLoadingClick = false;    // embedded game: the click that focuses it doesn't also skip the loading screen
     let pausedFrom = null;
     let startRound = 1;            // value of the round picker (ready & game-over screens)
@@ -1318,13 +1341,22 @@
     function showScreen(name) {
       screen = name;
       overlay.classList.toggle('ag-full', name === 'loading');
-      const msg = overlay.querySelector('.ag-castle-msg');
-      if (msg) msg.style.display = name === 'select' ? '' : 'none';
+      const ctl = overlay.querySelector('.ag-controls');
+      if (ctl) { ctl.style.display = name === 'select' ? '' : 'none'; if (name === 'select') ctl.innerHTML = controlsHTML(); }
       if (!name) { overlay.classList.remove('ag-show'); return; }
       panel.innerHTML = screenHTML(name);
       panel.classList.toggle('ag-bare', name === 'loading');
       overlay.classList.add('ag-show');
       wisdomEl = null;                 // re-attach the saying rotator to the new screen
+    }
+
+    // Compact controls line under the character picker (keyboard or touch). The secret is never listed.
+    function controlsHTML() {
+      const item = (k, label) => `<span><kbd>${k}</kbd>${label}</span>`;
+      const dot = '<i>•</i>';
+      return touchMode
+        ? [item('PAD', 'MOVE'), item('ACTION', 'POWER-UP'), item('❚❚', 'PAUSE'), item('TAP BANNER', 'NEXT PHASE')].join(dot)
+        : [`<span><kbd>ARROW KEYS</kbd>/ <kbd>WASD</kbd>MOVE</span>`, item('SPACE', 'POWER-UP'), item('Z', 'PAUSE'), item('ENTER', 'NEXT PHASE')].join(dot);
     }
 
     function controlsText() {
@@ -1418,37 +1450,33 @@
       holdTimer = setTimeout(repeat, delay);
     }
 
-    // Game Over artwork with the rotating saying placed over its "(insert quote)" spot
+    // Game Over artwork on its own (nothing drawn over it)
     function gameOverArt() {
-      const q = GAMEOVER_QUOTE_BOX;
-      if (!imgReady('gameOver')) return `<div class="ag-h">Game over</div><div class="ag-quote" style="position:relative;min-height:2.6em;margin:4px 0 10px"></div>`;
-      return `<div class="ag-goart"><img alt="Game over" src="${IMAGES['url-gameOver']}"><div class="ag-quote" style="left:${q.left}%;right:${q.right}%;top:${q.top}%;bottom:${q.bottom}%;background:${q.bg}"></div></div>`;
+      if (!imgReady('gameOver')) return `<div class="ag-h">Game over</div>`;
+      return `<div class="ag-goart"><img alt="Game over" src="${IMAGES['url-gameOver']}"></div>`;
     }
+
+    function rivalsLeft() { return snakes.filter((x) => !x.isHuman && x.lives > 0).length; }
 
     function screenHTML(name) {
       const human = humanSnake();
       if (name === 'loading') {
-        return imgReady('loading')
-          ? `<div class="ag-loadwrap" data-act="loaded"><img class="ag-loadimg" alt="" src="${IMAGES['url-loading']}"><div class="ag-loadhint">${touchMode ? 'TAP TO CONTINUE' : 'PRESS ENTER'}</div></div>`
-          : `<div class="ag-loadwrap" data-act="loaded"><div class="ag-loadhint">${touchMode ? 'TAP TO CONTINUE' : 'PRESS ENTER'}</div></div>`;
+        const art = imgReady('loading') ? `<img class="ag-loadimg" alt="" src="${IMAGES['url-loading']}">` : '';
+        return `<div class="ag-loadwrap" data-act="loaded">${art}<div class="ag-hintbelow">${touchMode ? 'TAP TO CONTINUE' : 'PRESS ENTER TO CONTINUE'}</div></div>`;
       }
       if (name === 'select') {
         return `<div class="ag-h">Choose your color</div>
-          <div class="ag-picks">${COLORS.map((c, i) => `<button class="ag-pick" tabindex="-1" data-act="pick" data-color="${c}" style="--c:${PAL[c].main}"><img alt="" src="${charIcon(c)}">${PAL[c].name}${touchMode ? '' : `<kbd>${i + 1}</kbd>`}</button>`).join('')}</div>`;
+          <div class="ag-picks">${COLORS.map((c, i) => `<button class="ag-pick${c === pickedColor ? ' ag-sel' : ''}" tabindex="-1" data-act="pick" data-color="${c}" aria-pressed="${c === pickedColor}" style="--c:${PAL[c].main}"><img alt="" src="${charIcon(c)}">${PAL[c].name}${touchMode ? '' : `<kbd>${i + 1}</kbd>`}<span class="ag-check">${c === pickedColor ? 'SELECTED' : ''}</span></button>`).join('')}</div>
+          <button class="ag-begin" tabindex="-1" data-act="begin"${pickedColor ? '' : ' hidden'}>${touchMode ? 'TAP TO BEGIN' : 'PRESS ENTER TO BEGIN'}</button>`;
       }
       if (name === 'out') {
+        // One Game Over screen: artwork, then score, then one static saying, then the three options
+        const canWatch = state === 'playing' && rivalsLeft() >= 2;
         return `${gameOverArt()}
           <div class="ag-win" style="color:#ffd23f;font-size:34px">Score ${totalScore}</div>
-          <div class="ag-sub">You reached Phase ${roundNumber}.</div>
-          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY AGAIN</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="watch">Watch</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="title">Title screen</button></div>`;
-      }
-      if (name === 'over') {
-        const w = winner;
-        const title = !w ? 'Draw!' : `${w.pal.name} wins`;
-        const color = w ? w.pal.main : '#fff';
-        return `${gameOverArt()}<div class="ag-win" style="color:${color};font-size:30px">${title}</div>
-          <div class="ag-sub">Game over in Phase ${roundNumber} · Your score: <b style="color:#ffd23f">${totalScore}</b></div>
-          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY AGAIN</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="title">Title screen</button></div>`;
+          <div class="ag-sub" style="margin-bottom:8px">You reached Phase ${roundNumber}${roundNumber === BALANCE.finalPhase ? ' — the Red Castle' : ''}.</div>
+          <div class="ag-goquote">${gameOverQuote}</div>
+          <div class="ag-btns ag-gobtns"><button class="ag-btn" tabindex="-1" data-act="newgame">RESTART</button><button class="ag-btn" tabindex="-1" data-act="title">CHOOSE COLOR</button><button class="ag-btn" tabindex="-1" data-act="watch"${canWatch ? '' : ' disabled title="No opponents left to watch"'}>WATCH</button></div>`;
       }
       return '';
     }
@@ -1460,19 +1488,21 @@
     }
 
     function action(act, color) {
-      if (act === 'pick') { chooseColor(color); return; }
+      if (act === 'pick') { pickColor(color); return; }
+      if (act === 'begin') { beginFromSelect(); return; }
       if (act === 'loaded') { if (ignoreLoadingClick) { ignoreLoadingClick = false; return; } leaveLoading(); return; }
       if (act === 'title') { goToTitle(); return; }
       if (act === 'start') { startRun(1); return; }
       if (act === 'select' || act === 'quit') { if (state === 'paused' || act === 'quit') AudioMgr.stopMusic(); setPausedUI(false); newRun(); state = 'select'; resetMatchVisuals(); showScreen('select'); return; }
       if (act === 'resume') { resume(); return; }
-      if (act === 'newgame' || act === 'again') { secretArmed = false; startRun(1); return; }   // every new game starts at Phase 1
-      if (act === 'watch') { watching = true; showScreen(null); return; }
+      if (act === 'newgame' || act === 'again') { secretArmed = false; secretProgress = 0; startRun(1); return; }   // Restart: Phase 1, same color
+      if (act === 'watch') { if (state === 'playing' && rivalsLeft() >= 2) { watching = true; showScreen(null); } return; }
       if (act === 'advance') { if (canAdvanceManually()) advancePhase(); return; }
     }
 
     function gameOverMusic() {
       secretArmed = false; secretProgress = 0;   // the shortcut only lasts for the game it started
+      gameOverQuote = pickWisdom();              // one saying, kept for this whole Game Over screen
       if (gameOverMusicDone || autopilot) return;
       gameOverMusicDone = true;
       AudioMgr.musicEvent('gameover');
@@ -1480,11 +1510,26 @@
 
     function leaveLoading() {
       if (state !== 'loading') return;
+      if (global.performance && global.performance.now() < loadingReadyAt) return;   // not ready yet
       AudioMgr.unlock();
       secretProgress = 0;
+      pickedColor = selectedColor;     // a previous choice stays highlighted
       state = 'select';
+      selectEnteredAt = global.performance ? global.performance.now() : 0;
       resetMatchVisuals();
       showScreen('select');
+    }
+
+    // Character selection: highlight a color (doesn't start). Changing it clears a half-typed secret.
+    function pickColor(color) {
+      if (state !== 'select' || !PAL[color]) return;
+      if (color !== pickedColor) secretProgress = 0;
+      pickedColor = color;
+      showScreen('select');
+    }
+    function beginFromSelect() {
+      if (state !== 'select' || !pickedColor) return;
+      chooseColor(pickedColor);
     }
 
     // Back to the loading/title screen (from Game Over). Keeps the chosen color; the secret can be entered again.
@@ -1497,35 +1542,34 @@
       resetMatchVisuals();
       state = 'loading';
       loadingStart = global.performance ? global.performance.now() : 0;
+      loadingReadyAt = Infinity;       // the prompt appears (and Enter works) once the screen is ready
       showScreen('loading');
+      AudioMgr.musicEvent('loading');
     }
 
     // ↑ ↓ ← → on the loading screen. Repeats from a held key are ignored; a wrong key resets (it may start a new try).
     function secretKey(code) {
-      if (state !== 'loading') { secretProgress = 0; return false; }
+      if (state !== 'select' || !pickedColor) { secretProgress = 0; return false; }
       if (code === SECRET_SEQUENCE[secretProgress]) secretProgress++;
       else secretProgress = code === SECRET_SEQUENCE[0] ? 1 : 0;
       if (secretProgress < SECRET_SEQUENCE.length) return false;
       secretProgress = 0;
       AudioMgr.unlock();
-      if (selectedColor) { startRun(SECRET_PHASE); return true; }   // straight into the Red Castle with your color
-      secretArmed = true;                                          // first visit: the color pick starts there
-      state = 'select';
-      resetMatchVisuals();
-      showScreen('select');
+      chooseColor(pickedColor, SECRET_PHASE);    // straight into the Red Castle with the highlighted color
       return true;
     }
 
-    function chooseColor(color) {
+    function chooseColor(color, phase) {
       if (!PAL[color]) return;
+      pickedColor = color;
       selectedColor = color;
       newRun();
       startRound = 1;
       for (const s of snakes) s.isHuman = s.color === color;
       updateHud();
-      const phase = secretArmed ? SECRET_PHASE : 1;
       secretArmed = false;
-      startRun(phase);                 // choosing a color starts Phase 1 right away (or the secret Phase 10)
+      secretProgress = 0;
+      startRun(phase || 1);            // Phase 1 (or the secret Phase 10)
     }
 
     function difficulty() {
@@ -2237,22 +2281,22 @@
       if (h && h.state === 'out' && !humanOutShown && !autopilot) {
         humanOutShown = true;
         startRound = 1;
-        showScreen('out');
         gameOverMusic();
+        showScreen('out');
       }
     }
 
     function finishMatch() {
-      state = 'over';
-      const h = humanSnake();
       clearBombs(); // run over
+      if (watching) { goToTitle(); return; }     // spectating ended: back to the start of the journey
+      state = 'over';
       if (winner) {
         const w = winner;
         for (let i = 0; i < 4; i++) sparkle(w.body.length ? w.body[0].x : CX, w.body.length ? w.body[0].y : CY, w.pal.main, 10);
       }
       startRound = 1;
-      showScreen('over');
-      gameOverMusic();
+      if (screen !== 'out') gameOverMusic();      // first time this Game Over is shown
+      showScreen('out');                          // same screen; WATCH is now disabled
       updateHud();
     }
 
@@ -3628,7 +3672,11 @@
       let steps = 0;
       while (acc >= STEP_MS && steps < 30) { step(STEP_MS); acc -= STEP_MS; steps++; }
       if (IMAGES.version !== seenImgVersion) onImagesChanged();
-      if (state === 'loading' && LOADING_MS > 0 && now - loadingStart > LOADING_MS) leaveLoading();
+      if (state === 'loading') {
+        const hint = panel.querySelector('.ag-hintbelow');
+        if (hint && !hint.classList.contains('ag-ready') && (imgReady('loading') || now - loadingStart > 1500)) { hint.classList.add('ag-ready'); loadingReadyAt = now; }
+        if (LOADING_MS > 0 && now - loadingStart > LOADING_MS) leaveLoading();
+      }
       AudioMgr.setLevel(musicLevel());
       AudioMgr.update(dt);
       updateWisdom(now);
@@ -3669,7 +3717,7 @@
     function updateWisdom(now) {
       const spect = spectating();
       root.classList.toggle('ag-spectate', spect);
-      const el = (screen === 'out' || screen === 'over') ? panel.querySelector('.ag-quote') : (spect ? wisdomBar : null);
+      const el = spect ? wisdomBar : null;        // sayings rotate only while spectating
       if (!el) { wisdomEl = null; return; }
       if (el !== wisdomEl) {                 // newly shown: start with a fresh saying
         wisdomEl = el;
@@ -3692,8 +3740,15 @@
       AudioMgr.unlock();
       if (state === 'loading') {
         const code = e.code;
+        if (code.startsWith('Arrow')) { e.preventDefault(); return; }      // arrows do nothing here (and don't scroll)
+        if (code === 'Enter' || code === 'NumpadEnter') { e.preventDefault(); if (!e.repeat) leaveLoading(); return; }
+        return;
+      }
+      if (state === 'select') {
+        const code = e.code, k = e.key;
         if (SECRET_SEQUENCE.includes(code)) { e.preventDefault(); if (!e.repeat) secretKey(code); return; }
-        if (code === 'Enter' || code === 'NumpadEnter' || code === 'Space') { e.preventDefault(); if (!e.repeat) leaveLoading(); return; }
+        if (code === 'Enter' || code === 'NumpadEnter') { e.preventDefault(); if (!e.repeat) beginFromSelect(); return; }
+        if (k >= '1' && k <= '4') { if (!e.repeat) pickColor(COLORS[+k - 1]); return; }
         if (!e.repeat) secretProgress = 0;          // any other key breaks the sequence
         return;
       }
@@ -3724,7 +3779,6 @@
         else if (inGame) { e.preventDefault(); pause(); }
         return;
       }
-      if (state === 'select' && k >= '1' && k <= '4') { chooseColor(COLORS[+k - 1]); return; }
       if (screen === 'out' && code === 'KeyW') { action('watch'); }
     }
 
@@ -3735,7 +3789,6 @@
     function confirmKey() {
       if (state === 'ready') action('start');
       else if (state === 'paused') resume();
-      else if (state === 'over') action('newgame');
       else if (screen === 'out') action('newgame');
     }
 
@@ -3870,6 +3923,7 @@
     updateHud();
     syncAudioButtons();
     loadingStart = global.performance ? global.performance.now() : 0;
+    loadingReadyAt = Infinity;
     if (opts.skipLoading) { state = 'select'; showScreen('select'); } else { showScreen('loading'); AudioMgr.musicEvent('loading'); }
     rafId = global.requestAnimationFrame(frame);
 
@@ -3904,7 +3958,7 @@
         deathStats, humanDeaths,
         setNoAI(v) { for (const s of snakes) s.noAI = !!v; },
         setRound(v) { roundNumber = v; applyRound(); },
-        AudioMgr, IMAGES, WISDOM, CASTLE_MASK, get musicLevel() { return musicLevel(); }, leaveLoading, get wisdomIdx() { return wisdomIdx; }, pickWisdom, goToTitle, get secretProgress() { return secretProgress; }, get secretArmed() { return secretArmed; },
+        AudioMgr, IMAGES, WISDOM, CASTLE_MASK, get musicLevel() { return musicLevel(); }, leaveLoading, get wisdomIdx() { return wisdomIdx; }, pickWisdom, goToTitle, get secretProgress() { return secretProgress; }, get secretArmed() { return secretArmed; }, pickColor, beginFromSelect, get pickedColor() { return pickedColor; }, get gameOverQuote() { return gameOverQuote; },
         setObstaclesImmediate,
         powerups, spawnPowerup, heart, spawnHeart, actionPress, activateAbility, setSpaceHeld(v) { spaceHeld = !!v; },
         get powerupTimer() { return powerupTimer; }, set powerupTimer(v) { powerupTimer = v; }, set heartTimer(v) { heartTimer = v; }, get phaseSpores() { return phaseSpores; }, get totalScore() { return totalScore; }, get goalMet() { return goalMet; },

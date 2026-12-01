@@ -546,6 +546,7 @@ console.log('\nPhases, scoring & power-ups');
   const noSlider = await page.evaluate(() => !document.querySelector('.ag-mode, .ag-slider') && !/EASY|MEDIUM|HARD/.test(document.querySelector('.ag-overlay').innerText));
   check('difficulty selection is gone', noSlider);
   await page.click('.ag-pick[data-color="red"]');
+  await page.keyboard.press('Enter');
   await page.waitForTimeout(3300);
   const p1 = await page.evaluate(() => {
     const d = G.debug;
@@ -883,18 +884,23 @@ console.log('\nArtwork, screens, sayings & the Red Castle');
   const { page, ctx, errors } = await newPage();
   const home = await page.evaluate(() => {
     const imgs = Array.from(document.querySelectorAll('.ag-pick img')).map((i) => ({ src: i.getAttribute('src'), ok: i.naturalWidth > 0 }));
-    const m = document.querySelector('.ag-castle-msg'); const r = m.getBoundingClientRect(); const rr = document.querySelector('.ag-root').getBoundingClientRect();
+    const m = document.querySelector('.ag-controls'); const r = m.getBoundingClientRect(); const rr = document.querySelector('.ag-root').getBoundingClientRect();
+    const pr = document.querySelector('.ag-panel').getBoundingClientRect();
     const tr = document.querySelector('.ag-overlay').getBoundingClientRect();
     const bb = document.querySelector('.ag-bottom').getBoundingClientRect();
-    return { imgs, msg: m.textContent, visible: getComputedStyle(m).display !== 'none', center: (r.left + r.right) / 2, rootCenter: (rr.left + rr.right) / 2, above: r.bottom <= bb.top, level: G.debug.musicLevel };
+    return { imgs, msg: m.textContent.replace(/\s+/g, ' '), visible: getComputedStyle(m).display !== 'none', center: (r.left + r.right) / 2, rootCenter: (rr.left + rr.right) / 2, above: r.bottom <= bb.top, belowPanel: r.top >= pr.bottom, level: G.debug.musicLevel };
   });
   check('character selection uses the four supplied character SVGs', home.imgs.length === 4 && home.imgs.every((i) => /01%20-%20Characters/.test(i.src) && i.ok), home.imgs);
-  check('"Can you make it to the Red Castle?" centered near the bottom', home.msg === 'Can you make it to the Red Castle?' && home.visible && Math.abs(home.center - home.rootCenter) < 3 && home.above, home);
+  check('controls line sits under the character picker, centered (Red Castle line removed)', /ARROW KEYS/.test(home.msg) && /WASD/.test(home.msg) && /MOVE/.test(home.msg) && /SPACE/.test(home.msg) && /POWER-UP/.test(home.msg) && /Z/.test(home.msg) && /PAUSE/.test(home.msg) && /ENTER/.test(home.msg) && /NEXT PHASE/.test(home.msg) && !/Red Castle/.test(home.msg) && home.visible && Math.abs(home.center - home.rootCenter) < 3 && home.above && home.belowPanel, home);
+  check('the controls never list the secret (no ↑↓←→ sequence)', !/↑|↓|←|→/.test(home.msg), home.msg);
   check('music level is 70% on color selection', home.level === 'select', home.level);
   const loaded = await page.evaluate(() => Object.keys(G.debug.IMAGES.img).sort());
   check('all supplied SVGs (and the derived golden-white mushroom) load', loaded.length === 11, loaded);
   await page.click('.ag-pick[data-color="red"]');
-  check('the Red Castle line hides once the game starts', await page.evaluate(() => getComputedStyle(document.querySelector('.ag-castle-msg')).display === 'none'));
+  const sel = await page.evaluate(() => ({ state: G.debug.state, picked: G.debug.pickedColor, cls: document.querySelector('.ag-pick[data-color="red"]').classList.contains('ag-sel'), begin: document.querySelector('.ag-begin:not([hidden])')?.textContent }));
+  check('clicking a mushroom selects it (highlighted) without starting', sel.state === 'select' && sel.picked === 'red' && sel.cls && sel.begin === 'PRESS ENTER TO BEGIN', sel);
+  await page.keyboard.press('Enter');
+  check('the controls line hides once the game starts', await page.evaluate(() => getComputedStyle(document.querySelector('.ag-controls')).display === 'none' && G.debug.round === 1));
   await page.waitForTimeout(3300);
   const invImg = await page.evaluate(() => { const d = G.debug; d.snakes[0].inv.push('B'); d.advance(200); const i = document.querySelector('.ag-inv img'); return i && i.getAttribute('src'); });
   check('inventory shows the supplied power-up SVG', /02%20-%20Mushroom%20Power-Ups\/B\.svg$/.test(invImg || ''), invImg);
@@ -921,12 +927,21 @@ console.log('\nArtwork, screens, sayings & the Red Castle');
   check('ten sayings, never the same one twice in a row', noRepeat.dup === 0 && noRepeat.n === 10, noRepeat);
   await page.evaluate(() => { const d = G.debug; const r = d.snakes[0]; r.lives = 1; r.invMs = 0; r.immuneMs = 0; d.setBody(r, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); });
   await page.waitForTimeout(400);
-  const q1 = await page.evaluate(() => { const q = document.querySelector('.ag-overlay.ag-show .ag-quote'); const art = document.querySelector('.ag-overlay.ag-show .ag-goart img'); return { text: q && q.textContent, art: art && art.getAttribute('src'), level: G.debug.musicLevel }; });
+  const goInfo = () => page.evaluate(() => {
+    const q = document.querySelector('.ag-overlay.ag-show .ag-goquote'); const art = document.querySelector('.ag-overlay.ag-show .ag-goart img');
+    const ar = art.getBoundingClientRect();
+    const overlaps = Array.from(document.querySelectorAll('.ag-overlay.ag-show .ag-panel *')).filter((el) => el !== art && !el.contains(art) && !art.contains(el) && el.closest('.ag-goart') === null).some((el) => { const r = el.getBoundingClientRect(); return r.width && r.height && r.top < ar.bottom - 1 && r.bottom > ar.top + 1 && r.left < ar.right && r.right > ar.left; });
+    const btns = Array.from(document.querySelectorAll('.ag-overlay.ag-show .ag-gobtns button')).map((b) => ({ t: b.textContent, dis: b.disabled, cls: b.className }));
+    return { text: q && q.textContent, art: art.getAttribute('src'), overlaps, quoteBelow: q.getBoundingClientRect().top >= ar.bottom, btns, level: G.debug.musicLevel };
+  });
+  const q1 = await goInfo();
   await page.waitForTimeout(3300);
-  const q2 = await page.evaluate(() => document.querySelector('.ag-overlay.ag-show .ag-quote').textContent);
+  const q2 = await goInfo();
   const W = await page.evaluate(() => G.debug.WISDOM);
-  check('Game Over shows the supplied artwork with a saying', /Game%20Over%20Screen\.svg$/.test(q1.art || '') && W.includes(q1.text), q1);
-  check('the saying changes every 3 seconds', W.includes(q2) && q2 !== q1.text, { q1: q1.text, q2 });
+  check('Game Over shows the supplied artwork with nothing over it', /Game%20Over%20Screen\.svg$/.test(q1.art || '') && !q1.overlaps, q1);
+  check('one saying, below the artwork', W.includes(q1.text) && q1.quoteBelow, q1);
+  check('the Game Over saying stays the same (no rotation)', q2.text === q1.text, { q1: q1.text, q2: q2.text });
+  check('exactly three options: RESTART | CHOOSE COLOR | WATCH, same style', JSON.stringify(q1.btns.map((b) => b.t)) === '["RESTART","CHOOSE COLOR","WATCH"]' && new Set(q1.btns.map((b) => b.cls)).size === 1 && !q1.btns[2].dis, q1.btns);
   check('music level is 70% on Game Over', q1.level === 'gameover', q1.level);
   await page.evaluate(() => G.debug.action('watch'));
   await page.waitForTimeout(300);
@@ -976,67 +991,100 @@ console.log('\nArtwork, screens, sayings & the Red Castle');
 
 
 // ---------------------------------------------------------------------------
-console.log('\nSecret shortcut');
+console.log('\nOpening, secret shortcut, Game Over & spectating');
 {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage(); const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
-  const fresh = async () => { await page.goto(loadingUrl); await page.waitForTimeout(400); };
-  const st = () => page.evaluate(() => ({ screen: G.debug.screen, state: G.debug.state, round: G.debug.round, armed: G.debug.secretArmed, prog: G.debug.secretProgress }));
+  const fresh = async () => { await page.goto(loadingUrl); await page.waitForTimeout(500); };
+  const st = () => page.evaluate(() => ({ screen: G.debug.screen, state: G.debug.state, round: G.debug.round, prog: G.debug.secretProgress, picked: G.debug.pickedColor }));
+  const code = async () => { for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(k); };
+  const die = () => page.evaluate(() => { const d = G.debug; const h = d.snakes.find((s) => s.isHuman); h.lives = 1; h.invMs = 0; h.immuneMs = 0; d.setBody(h, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); });
 
-  // NumpadEnter ("Return") also starts normally, at Phase 1
-  await fresh(); await page.keyboard.press('NumpadEnter'); await page.click('.ag-pick[data-color="green"]');
-  check('Return also starts normally (color -> Phase 1)', (await st()).round === 1);
-
-  // the code on the first visit: arms Phase 10, the color pick starts it
+  // loading screen: artwork alone, prompt beneath it, Enter goes to selection (not into the game)
   await fresh();
-  const hidden = await page.evaluate(() => document.body.innerText);
-  check('the code is not shown anywhere', !/↑|↓|←|→|cheat|secret|konami/i.test(hidden), hidden.slice(0, 120));
-  for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(k);
-  const a = await st();
-  check('↑ ↓ ← → on the loading screen goes straight to color choice (no Enter)', a.screen === 'select' && a.armed, a);
-  const scrollY = await page.evaluate(() => scrollY);
-  await page.click('.ag-pick[data-color="yellow"]');
-  const p10 = await page.evaluate(() => { const d = G.debug; return { round: d.round, state: d.state, castle: Array.from(d.OBSTACLE).every((v, i) => v === d.CASTLE_MASK[i]), gw: d.powerAvailable, lives: d.snakes.map((s) => s.lives), lens: d.snakes.map((s) => s.body.length), score: d.totalScore, spores: d.phaseSpores, tick: d.tickMs, wantTick: d.roundSettings(10).tickMs, bombs: d.settings.bombs.enabled, ai: d.settings.aiLevel, wantAi: d.roundSettings(10).aiLevel, color: d.snakes.find((s) => s.isHuman).color, music: d.AudioMgr.musicState(), level: d.musicLevel, can: d.canAdvance() }; });
-  check('picking a color starts Phase 10 (Red Castle, golden-white mushroom)', p10.round === 10 && p10.state === 'countdown' && p10.castle && p10.gw && p10.color === 'yellow', p10);
-  check('Phase 10 starts fresh: 4 lives each, start length, score 0', p10.lives.every((l) => l === 4) && p10.lens.every((l) => l === 3) && p10.score === 0 && p10.spores === 0, p10);
-  check('Phase 10 uses the real Phase 10 difficulty, speed and Boredom', p10.tick === p10.wantTick && p10.ai === p10.wantAi && p10.bombs && !p10.can, p10);
-  check('Ode to Joy restarts once for Phase 10 at gameplay volume', p10.music === 'playing' && p10.level === 'playing', p10);
-  check('arrow keys do not scroll the page during the code', scrollY === 0, scrollY);
+  const ld = await page.evaluate(() => { const img = document.querySelector('.ag-loadimg'); const h = document.querySelector('.ag-hintbelow'); const ir = img.getBoundingClientRect(), hr = h.getBoundingClientRect(); return { hint: h.textContent, ready: h.classList.contains('ag-ready'), anim: getComputedStyle(h).animationName, below: hr.top >= ir.bottom, nothingOver: Array.from(document.querySelectorAll('.ag-overlay.ag-show *')).filter((el) => el !== img && !el.contains(img)).every((el) => { const r = el.getBoundingClientRect(); return !(r.width && r.height && r.top < ir.bottom - 1 && r.bottom > ir.top + 1 && r.left < ir.right - 1 && r.right > ir.left + 1); }) }; });
+  check('loading artwork stands alone; PRESS ENTER TO CONTINUE pulses beneath it', ld.hint === 'PRESS ENTER TO CONTINUE' && ld.ready && ld.anim === 'ag-pulse' && ld.below && ld.nothingOver, ld);
+  await code();
+  check('the secret does nothing on the loading screen', (await st()).screen === 'loading');
+  await page.keyboard.press('Enter');
+  const s1 = await st();
+  check('Enter goes to character selection (not into the game)', s1.screen === 'select' && s1.state === 'select' && !s1.picked, s1);
+  await page.keyboard.press('Enter');
+  check('Enter without a mushroom selected does nothing', (await st()).state === 'select');
+  await code();
+  check('the secret needs a mushroom selected first', (await st()).state === 'select');
 
-  // not during gameplay
-  await page.waitForTimeout(3300);
-  for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(k);
-  check('the code does nothing during gameplay', (await st()).round === 10 && (await st()).state === 'playing');
-
-  // Game Over clears it; PLAY AGAIN is Phase 1; Title screen lets you enter it again (immediately, same color)
-  await page.evaluate(() => { const d = G.debug; const y = d.snakes[2]; y.lives = 1; y.invMs = 0; y.immuneMs = 0; d.setBody(y, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); });
-  const go = await page.evaluate(() => ({ screen: G.debug.screen, quote: !!document.querySelector('.ag-overlay.ag-show .ag-quote'), title: !!document.querySelector('.ag-overlay.ag-show [data-act="title"]') }));
-  check('normal Game Over screen (with sayings and a Title screen button)', go.screen === 'out' && go.quote && go.title, go);
-  for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(k);
-  check('the code does nothing on the Game Over screen', (await st()).screen === 'out');
-  await page.click('.ag-overlay.ag-show [data-act="newgame"]');
-  check('PLAY AGAIN after a shortcut game starts at Phase 1', (await st()).round === 1);
-  await page.evaluate(() => { const d = G.debug; d.skipCountdown(); const y = d.snakes[2]; y.lives = 1; y.invMs = 0; y.immuneMs = 0; d.setBody(y, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); });
-  await page.click('.ag-overlay.ag-show [data-act="title"]');
-  check('Title screen returns to the loading screen', (await st()).screen === 'loading');
-  // wrong orders and held keys
+  // pick, change, secret rules
+  await page.keyboard.press('3');
+  check('keys 1–4 select a mushroom without starting', (await st()).picked === 'yellow' && (await st()).state === 'select');
   for (const k of ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']) await page.keyboard.press(k);
-  const wrong = await st();
-  check('a wrong order does not activate it', wrong.screen === 'loading' && wrong.round === 1, wrong);
+  check('a wrong order does not activate it', (await st()).state === 'select');
   await page.keyboard.down('ArrowUp'); await page.keyboard.down('ArrowUp'); await page.keyboard.down('ArrowUp'); await page.keyboard.up('ArrowUp');
   await page.keyboard.down('ArrowDown'); await page.keyboard.down('ArrowDown'); await page.keyboard.up('ArrowDown');
-  const held = await st();
-  check('holding a key counts as one press', held.prog === 2 && held.screen === 'loading', held);
-  await page.keyboard.press('KeyX');
+  check('holding a key counts as one press', (await st()).prog === 2);
+  await page.keyboard.press('1'); await page.keyboard.press('3');
+  check('changing the mushroom clears a half-typed sequence', (await st()).prog === 0 && (await st()).picked === 'yellow');
+  await page.keyboard.press('ArrowUp'); await page.keyboard.press('KeyX');
   check('any other key resets the sequence', (await st()).prog === 0);
-  for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(k);
-  const again = await st();
-  check('entered again on the title screen: straight into Phase 10 with the same color', again.round === 10 && again.state === 'countdown' && (await page.evaluate(() => G.debug.snakes.find((s) => s.isHuman).color)) === 'yellow', again);
+  const sy = await page.evaluate(() => scrollY);
+  await code();
+  const p10 = await page.evaluate(() => { const d = G.debug; return { round: d.round, state: d.state, castle: Array.from(d.OBSTACLE).every((v, i) => v === d.CASTLE_MASK[i]), gw: d.powerAvailable, lives: d.snakes.map((s) => s.lives), lens: d.snakes.map((s) => s.body.length), score: d.totalScore, tick: d.tickMs, wantTick: d.roundSettings(10).tickMs, bombs: d.settings.bombs.enabled, color: d.snakes.find((s) => s.isHuman).color, music: d.AudioMgr.musicState(), level: d.musicLevel }; });
+  check('↑ ↓ ← → after picking starts Phase 10 at once, with that color', p10.round === 10 && p10.state === 'countdown' && p10.color === 'yellow', p10);
+  check('Phase 10 starts fresh and real (castle, golden-white mushroom, 4 lives, length 3, score 0, Boredom)', p10.castle && p10.gw && p10.lives.every((l) => l === 4) && p10.lens.every((l) => l === 3) && p10.score === 0 && p10.tick === p10.wantTick && p10.bombs && p10.music === 'playing' && p10.level === 'playing', p10);
+  check('arrow keys never scroll the page here', sy === 0 && (await page.evaluate(() => scrollY)) === 0);
+  await page.waitForTimeout(3300);
+  await code();
+  check('the secret does nothing during gameplay', (await st()).round === 10 && (await st()).state === 'playing');
+
+  // Game Over -> RESTART: Phase 1, same color, no return to selection
+  await die(); await page.waitForTimeout(200);
+  await code();
+  check('the secret does nothing on Game Over', (await st()).screen === 'out');
+  await page.click('.ag-overlay.ag-show [data-act="newgame"]');
+  const rs = await page.evaluate(() => ({ round: G.debug.round, state: G.debug.state, color: G.debug.snakes.find((s) => s.isHuman).color, score: G.debug.totalScore, lives: G.debug.snakes.map((s) => s.lives), music: G.debug.AudioMgr.musicState() }));
+  check('RESTART: Phase 1 with the same color, everything reset', rs.round === 1 && rs.state === 'countdown' && rs.color === 'yellow' && rs.score === 0 && rs.lives.every((l) => l === 4) && rs.music === 'playing', rs);
+
+  // Game Over -> CHOOSE COLOR: back to the loading screen, then the normal opening
+  await page.evaluate(() => G.debug.skipCountdown());
+  await die(); await page.waitForTimeout(200);
+  await page.click('.ag-overlay.ag-show [data-act="title"]');
+  await page.waitForTimeout(200);
+  const cc = await page.evaluate(() => ({ screen: G.debug.screen, hint: document.querySelector('.ag-hintbelow')?.textContent, level: G.debug.musicLevel }));
+  check('CHOOSE COLOR returns to the loading screen', cc.screen === 'loading' && cc.hint === 'PRESS ENTER TO CONTINUE' && cc.level === 'loading', cc);
+  await page.keyboard.press('Enter');
+  check('one Enter only moves one step (loading -> selection)', (await st()).state === 'select');
+  await page.keyboard.press('2');
+  await page.keyboard.press('Enter');
+  check('then pick + Enter starts Phase 1 with the new color', (await st()).round === 1 && (await page.evaluate(() => G.debug.snakes.find((s) => s.isHuman).color)) === 'blue');
+
+  // WATCH: spectate, sayings rotate below the board, then back to the loading screen
+  await page.evaluate(() => G.debug.skipCountdown());
+  await die(); await page.waitForTimeout(200);
+  await page.click('.ag-overlay.ag-show [data-act="watch"]');
+  await page.waitForTimeout(150);
+  const w1 = await page.evaluate(() => ({ overlay: !!document.querySelector('.ag-overlay.ag-show'), bar: document.querySelector('.ag-wisdombar').textContent, rivals: G.debug.snakes.filter((s) => !s.isHuman).map((s) => s.state + ':' + s.lives), humanBody: G.debug.snakes.find((s) => s.isHuman).body.length }));
+  await page.waitForTimeout(3400);
+  const w2 = await page.evaluate(() => document.querySelector('.ag-wisdombar').textContent);
+  const W = await page.evaluate(() => G.debug.WISDOM);
+  check('WATCH continues the same competition (no reset); you are out of it', !w1.overlay && w1.humanBody === 0 && w1.rivals.length === 3, w1);
+  check('spectator sayings rotate below the board', W.includes(w1.bar) && W.includes(w2) && w1.bar !== w2, { a: w1.bar, b: w2 });
+  await page.evaluate(() => { const d = G.debug; const rivals = d.snakes.filter((s) => !s.isHuman); rivals.slice(0, 2).forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; }); d.advance(2500); });
+  await page.waitForTimeout(300);
+  const end = await page.evaluate(() => ({ screen: G.debug.screen, state: G.debug.state, bar: getComputedStyle(document.querySelector('.ag-wisdombar')).display }));
+  check('when the watched competition ends: back to the loading screen, sayings stop', end.screen === 'loading' && end.state === 'loading' && end.bar === 'none', end);
+
+  // WATCH is disabled when nobody is left to watch
+  await page.keyboard.press('Enter'); await page.keyboard.press('1'); await page.keyboard.press('Enter');
+  await page.evaluate(() => { const d = G.debug; d.skipCountdown(); d.snakes.filter((s) => !s.isHuman).slice(0, 2).forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; }); });
+  await die(); await page.waitForTimeout(1500);
+  const nw = await page.evaluate(() => ({ screen: G.debug.screen, dis: document.querySelector('.ag-overlay.ag-show [data-act="watch"]').disabled }));
+  check('WATCH is shown but disabled when no competition is left', nw.screen === 'out' && nw.dis, nw);
   await page.reload(); await page.waitForTimeout(400);
-  check('nothing is remembered after a reload', (await st()).screen === 'loading' && !(await st()).armed);
-  check('no runtime errors (secret shortcut)', errors.length === 0, errors);
+  check('nothing is remembered after a reload', (await st()).screen === 'loading');
+  check('no runtime errors (opening/secret/game over)', errors.length === 0, errors);
   await ctx.close();
 }
+
 // ---------------------------------------------------------------------------
 console.log('\nAudio');
 {
@@ -1129,7 +1177,7 @@ console.log('\nAudio');
   check('with music off, a new phase stays silent (and stays silent when turned back on)', mus.offPhase.added === 0 && mus.offPhase.st === 'idle' && mus.onLater === 'idle', mus);
   check('every phase through Phase 10 gets its own single play-through', mus.toTen.round === 10 && mus.toTen.added === 10 - 3, mus.toTen);
   check('Game Over plays it once (70%)', mus.gameOver.added === 1 && mus.gameOver.st === 'playing' && mus.gameOver.screen === 'out', mus.gameOver);
-  check('spectating and the final screen do not restart it', mus.spectate.added === 0 && mus.spectate.screen === 'over', mus.spectate);
+  check('spectating does not restart it; when the watch ends it is back to the loading screen', mus.spectate.added === 1 && mus.spectate.screen === 'loading', mus.spectate);
   // toggles + persistence
   await page.evaluate(() => { const d = G.debug; d.AudioMgr.setSfx(false); d.chooseColor('red'); d.skipCountdown(); });
   await page.click('.ag-audbtn[data-aud="music"]');
@@ -1263,14 +1311,16 @@ console.log('\nUI, branding, input & layout');
   await page.screenshot({ path: join(shots, 'desktop-select.png') });
   const txt = await page.evaluate(() => document.body.innerText);
   const overlayTxt = await page.evaluate(() => document.querySelector('.ag-overlay').innerText);
-  check('home screen has no instructions or extra text', !/arrow|space|power|spore|phase/i.test(overlayTxt), overlayTxt);
+  const panelTxt = await page.evaluate(() => document.querySelector('.ag-panel').innerText);
+  check('character picker has no instructions in it (controls sit below)', !/arrow|space|power|spore|phase/i.test(panelTxt), panelTxt);
   // real click on a color, then keyboard
   const home = await page.evaluate(() => ({ text: document.querySelector('.ag-overlay.ag-show').innerText.replace(/\s+/g, ' ').trim(), picks: document.querySelectorAll('.ag-pick').length, extra: document.querySelectorAll('.ag-overlay.ag-show .ag-rules, .ag-overlay.ag-show .ag-roundsel, .ag-overlay.ag-show .ag-keys, .ag-overlay.ag-show .ag-sub').length }));
-  check('home screen: just "Choose your color" and the four colors', home.picks === 4 && home.extra === 0 && /^Choose your color/.test(home.text) && !/arrow|space|phase|power|spore/i.test(home.text), home);
+  check('character picker: "Choose your color" and the four colors', home.picks === 4 && home.extra === 0 && /^Choose your color/.test(home.text), home);
   await page.click('.ag-pick[data-color="blue"]');
+  await page.keyboard.press('Enter');
   await page.waitForTimeout(3300);
   const st = await page.evaluate(() => ({ state: G.debug.state, human: G.debug.snakes.find((s) => s.isHuman).color, round: G.debug.round }));
-  check('clicking a color starts Phase 1 immediately', st.state === 'playing' && st.human === 'blue' && st.round === 1, st);
+  check('pick a color, then Enter starts Phase 1', st.state === 'playing' && st.human === 'blue' && st.round === 1, st);
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(300);
   const dir = await page.evaluate(() => G.debug.snakes[1].dir);
@@ -1319,6 +1369,7 @@ for (const [name, dev] of [['iphone-portrait', devices['iPhone 13']], ['iphone-l
   check(`${name}: touch controls auto-enabled`, tm);
   await page.screenshot({ path: join(shots, `${name}-home.png`) });
   await page.tap('.ag-pick[data-color="green"]');
+  await page.tap('.ag-begin');
   await page.waitForTimeout(3400);
   const lay = await page.evaluate(() => {
     const c = document.querySelector('.ag-canvas').getBoundingClientRect();

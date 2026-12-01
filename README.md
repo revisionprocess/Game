@@ -52,13 +52,12 @@ Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 |---|---|
 | `01 - Characters` | Red / Yellow / Blue / Green heads: in-game heads, color picker, HUD |
 | `02 - Mushroom Power-Ups` | A–D power-ups on the board and in the inventory |
-| `03 - Screens` | Loading screen (shown first; moves on after 3.5 s or on any tap/key) and Game Over screen |
+| `03 - Screens` | Loading screen and Game Over screen, shown on their own with all text and buttons placed outside them |
 | `04 - Background Music` | Ode to Joy, one continuous loop for the whole session |
 | `05 - Power-up Sound Effects` | A–D sounds: on pickup and on use. C also plays on every shot fired |
 | `06 - Spore Collection Sound Effects` | Played for each of your own-color spores |
 
 - **Golden-white mushroom:** the build generates `docs/assets/generated/golden-white-mushroom.svg` from A.svg, with the letter removed and the cap tinted. The original file isn't changed.
-- **"(insert quote)" placeholder:** on the Game Over artwork it is covered by the rotating sayings. The source file isn't edited.
 
 **Music:** Ode to Joy is no longer a continuous soundtrack. It plays **once, start to finish**, at these moments, then stays silent:
 
@@ -77,16 +76,29 @@ Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 
 **Audio buttons** (bottom left, next to Pause): ♪ music and 🔊 sound effects switch on and off independently. The choice is saved in the browser.
 
-## Starting a game
-**Loading screen (press Enter / Return or tap) → choose a color → play.** The loading screen waits for you (`LOADING_MS = 0`). The color screen also says *Can you make it to the Red Castle?* Choosing a color starts Phase 1 right away. There are no other options, instructions or phase selection.
-- Every new game and every restart begins at Phase 1.
-- Game Over also has a **Title screen** button that goes back to the loading screen and keeps your color.
-- *(Developer note, not shown in the game:)* there is a hidden shortcut on the loading screen. It is set by `SECRET_SEQUENCE` / `SECRET_PHASE` in the source.
-  - The first time, it goes to the color screen, and the color you pick starts that phase.
-  - Once you have a color, it starts that phase straight away.
-  - It only lasts for that game, and nothing is saved. Higher phases have to be earned.
-- The Game Over screen shows the Game Over artwork and one of ten sayings, which rotates every 3 s and never repeats back to back. It also shows your score and the phase you reached. While you spectate, the sayings rotate under the board.
-- The Game Over screen **PLAY AGAIN** restarts at Phase 1 with the same color, and **Change color** goes back to the color screen.
+## Opening, Game Over & spectating
+**Loading screen → Enter → choose your mushroom → Enter → Phase 1.**
+
+- **Loading screen:**
+  - Your artwork stands alone.
+  - **PRESS ENTER TO CONTINUE** pulses beneath it once the game is ready ("TAP TO CONTINUE" on touch).
+  - Arrow keys do nothing here.
+- **Character selection:**
+  - Click or tap a mushroom (or press 1–4) to **select** it. It's highlighted and marked SELECTED.
+  - Then **PRESS ENTER TO BEGIN**, or tap it on phones.
+  - A compact controls line sits under the picker: Arrow keys / WASD — move · Space — power-up · Z — pause · Enter — next phase. Touch screens show touch equivalents.
+  - Each step needs its own Enter.
+- **Game Over:**
+  - Your Game Over artwork, with nothing drawn over it.
+  - Then your score and the phase you reached, then **one** saying, which stays the same.
+  - Then three options:
+    - **RESTART** — Phase 1, same mushroom.
+    - **CHOOSE COLOR** — back to the loading screen.
+    - **WATCH** — spectate the rest of the competition. It's disabled when nobody is left to watch.
+- **Spectating:**
+  - The sayings rotate below the board every 3 s.
+  - When the competition ends you're taken back to the loading screen. It doesn't start a new game on its own.
+- *(Developer note, not shown in the game:)* there is a hidden shortcut on the character-selection screen, used after a mushroom is selected. It is set by `SECRET_SEQUENCE` / `SECRET_PHASE`. It only lasts for that game, and nothing is saved.
 
 ## Phases & scoring
 There are exactly 10 phases. Each one has its own spore goal, and its counter starts at 0:
@@ -167,7 +179,7 @@ Every balance value is in the **`BALANCE`** block near the top of `src/arena-gam
 | Boredom | the `bomb.*` group |
 | Power-ups | `moon.*`; `powerups.*` (`intervalMs`, `lifetimeMs`, `maxOnBoard`, `weights`, `inventoryMax`); `abilities.A/B/C/D` (durations, bomb radius and countdown, `speedFactor`, `costsSegment`, `cooldownMs`), `abilities.activationLockMs`; `hearts.*` |
 | Look | `headScale` |
-| Assets & castle | `ASSET_FILES` (file mapping), `GAMEOVER_QUOTE_BOX`, `LOADING_MS`, `CASTLE` (wall rectangles and openings), `BALANCE.goldenWhite` (growth, points, respawn) |
+| Assets & castle | `ASSET_FILES` (file mapping), `LOADING_MS` (0 = wait for Enter), `CASTLE` (wall rectangles and openings), `BALANCE.goldenWhite` (growth, points, respawn) |
 | Audio | `AUDIO_CFG` (music volume per screen, fade time, loop points, effect volumes, max overlapping voices, preferences key) |
 | Sayings | `WISDOM` (the list), `WISDOM_ROTATE_MS`, `WISDOM_FADE_MS` |
 

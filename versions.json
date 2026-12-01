@@ -58,5 +58,10 @@
     "version": 12,
     "date": "2026-12-01",
     "notes": "Loading screen waits for Enter; Title screen button on Game Over; a little something hidden"
+  },
+  {
+    "version": 13,
+    "date": "2026-12-01",
+    "notes": "New posters; Enter-to-continue opening with select-then-Enter; controls line; static Game Over quote with RESTART / CHOOSE COLOR / WATCH; spectating returns to the start"
   }
 ]
