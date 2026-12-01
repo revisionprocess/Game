@@ -13,7 +13,12 @@ A rebuild of *MushMash: Roots*: a four-player, snake-style survival arena game. 
 | `tools/build.mjs` | Build: `node tools/build.mjs` regenerates everything in `docs/`. |
 | `tests/run-tests.mjs` | Automated gameplay, mobile and embed tests: `node tests/run-tests.mjs` (needs Playwright). |
 
-Live URL (once GitHub Pages is on): `https://revisionprocess.github.io/MushMash1/`
+Live links:
+- **Latest version (always up to date):** https://revisionprocess.github.io/MushMash1/
+- **Each version, kept permanently:** `https://revisionprocess.github.io/MushMash1/vN/` (for example `/v2/`)
+- **List of all versions:** https://revisionprocess.github.io/MushMash1/versions.html
+
+To release an update, add an entry to `versions.json` and run `node tools/build.mjs`. That rebuilds the latest version and adds a new `docs/vN/` snapshot.
 
 ## Adding it to Squarespace
 

@@ -3,6 +3,9 @@
 //   docs/index.html       standalone game (single file, script inlined) — open directly or link to it
 //   docs/arena-game.js    embeddable script for Squarespace / Shopify / any site
 //   docs/embed-test.html  example page showing the embed inside other page content
+//   docs/vN/index.html    permanent snapshot of version N (N = last entry in versions.json)
+//   docs/versions.html    list of every version with its link
+// To release an update: add an entry to versions.json, then run the build.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +42,21 @@ ${src}
 writeFileSync(join(out, 'index.html'), standalone);
 writeFileSync(join(out, 'arena-game.js'), src);
 
+// Versioned snapshot + version list
+const versions = JSON.parse(readFileSync(join(root, 'versions.json'), 'utf8'));
+const latest = versions[versions.length - 1];
+mkdirSync(join(out, `v${latest.version}`), { recursive: true });
+writeFileSync(join(out, `v${latest.version}`, 'index.html'), standalone);
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const rows = versions.slice().reverse().map((v) => `<li><a href="v${v.version}/">Version ${v.version}</a>${v === latest ? ' <b>(latest)</b>' : ''}<br><small>${esc(v.date)} · ${esc(v.notes)}</small></li>`).join('\n');
+writeFileSync(join(out, 'versions.html'), `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Versions</title>
+<style>body{font-family:system-ui,sans-serif;background:#0b0e13;color:#f4f1ea;max-width:640px;margin:40px auto;padding:0 16px}a{color:#ffd23f;font-weight:700;font-size:18px}li{margin:14px 0}small{opacity:.7}</style>
+</head><body><h1>Versions</h1><p><a href="./">Play latest</a></p><ul>
+${rows}
+</ul></body></html>
+`);
+
 const embedTest = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -65,4 +83,4 @@ const embedTest = `<!DOCTYPE html>
 </html>
 `;
 writeFileSync(join(out, 'embed-test.html'), embedTest);
-console.log('Built docs/index.html, docs/arena-game.js, docs/embed-test.html');
+console.log(`Built docs/index.html, docs/arena-game.js, docs/embed-test.html, docs/v${latest.version}/, docs/versions.html`);
