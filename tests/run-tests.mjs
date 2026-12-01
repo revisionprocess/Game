@@ -141,7 +141,7 @@ console.log('\nMechanics');
 
   // projectile stops at the ring obstacle
   const po = await page.evaluate(() => {
-    const d = G.debug; const [red] = d.snakes;
+    const d = G.debug; const [red] = d.snakes; d.setRingImmediate(true);
     d.shots.forEach((s) => (s.active = false));
     // row 13 = center row, x=12 heading right: ring at x 14..15? (gap rows are |dy|<=1 so use row 9)
     d.setBody(red, [[10, 9], [9, 9], [8, 9]], 1); red.shotCd = 0;
@@ -237,7 +237,7 @@ console.log('\nMechanics');
 
   // ring obstacle: bounce (no death), and reachability only via gaps
   const ring = await page.evaluate(() => {
-    const d = G.debug; const [red] = d.snakes;
+    const d = G.debug; const [red] = d.snakes; d.setRingImmediate(true);
     red.invMs = 0; red.lives = 4;
     // heading right on row 9 toward ring (row 9 => dy=-4, not a gap row)
     let x0 = 11, firstObs = -1; for (let x = x0; x < 41; x++) if (d.OBSTACLE[9 * 41 + x]) { firstObs = x; break; }
@@ -303,32 +303,50 @@ console.log('\nMechanics');
   check('right edge wraps to left', wr.right.x === 0 && wr.right.y === 5, wr);
   check('top gate wraps to bottom', wr.gateTop.y === 26 && wr.gateState === 'alive', wr);
 
-  // 180 prevention
+  // reversing (180°) is allowed and safe
   const turn = await page.evaluate(() => {
-    const d = G.debug; const [red] = d.snakes; red.invMs = 0;
-    d.setBody(red, [[10, 10], [9, 10], [8, 10]], 1);
-    d.queueTurn(3); d.tick();
-    const noReverse = red.dir === 1 && red.state === 'alive';
+    const d = G.debug; const [red] = d.snakes; red.invMs = 0; red.lives = 4; d.clearSpores();
+    const cells = []; for (let k = 0; k < 8; k++) cells.push([12 - k, 10]);
+    d.setBody(red, cells, 1);
+    const before = red.body.length;
+    d.queueTurn(3);
+    const heads = [];
+    let adjacentOk = true, uniqueSegs = true;
+    for (let i = 0; i < 12; i++) {
+      const h0 = { ...red.body[0] };
+      d.tick();
+      const h1 = red.body[0];
+      heads.push(h1.x + ',' + h1.y);
+      if (Math.abs(h1.x - h0.x) + Math.abs(h1.y - h0.y) !== 1) adjacentOk = false; // one cell per tick (no teleport)
+      for (let k = 1; k < red.body.length; k++) { const a = red.body[k - 1], b2 = red.body[k]; if (Math.abs(a.x - b2.x) + Math.abs(a.y - b2.y) > 1) adjacentOk = false; }
+      if (red.body.some((b2, idx) => red.body.indexOf(b2) !== idx)) uniqueSegs = false;
+    }
+    const after = { len: red.body.length, state: red.state, lives: red.lives, dir: red.dir, head: { ...red.body[0] } };
+    // body straightened out behind the head, no overlap
+    const set = new Set(red.body.map((b2) => b2.x + ',' + b2.y));
     d.queueTurn(0); d.queueTurn(3); d.tick(); const d1 = red.dir; d.tick(); const d2 = red.dir;
-    return { noReverse, d1, d2 };
+    return { before, after, adjacentOk, uniqueSegs, straight: set.size === red.body.length, d1, d2, heads };
   });
-  check('instant 180° turn is ignored', turn.noReverse, turn);
-  check('quick up-then-left buffered over two ticks', turn.d1 === 0 && turn.d2 === 3, turn);
+  check('reversing 180° does not kill', turn.after.state === 'alive' && turn.after.lives === 4 && turn.after.dir === 3, turn.after);
+  check('reversing keeps every segment (no loss/duplication)', turn.after.len === turn.before && turn.uniqueSegs, turn);
+  check('reversing moves smoothly (no teleport, body stays connected)', turn.adjacentOk, turn.heads);
+  check('body unfolds behind the head after reversing', turn.straight, turn);
+  check('quick turns are buffered over ticks', turn.d1 === 0 && turn.d2 === 3, turn);
 
-  // winner + round increments + restart resets
+  // last one standing in a later phase -> next phase, rivals return, length kept
   const gw = await page.evaluate(() => {
-    const d = G.debug; const [red, blue, yellow, green] = d.snakes;
-    [blue, yellow, green].forEach((s) => { s.lives = 1; d.freeze(s); s.lives = 0; s.state = 'out'; });
-    red.lives = 2; red.invMs = 1e9; d.setBody(red, [[5, 5], [4, 5], [3, 5]], 1);
-    d.advance(1500);
-    const over = { state: d.state, winner: d.winner && d.winner.color, screen: d.screen };
-    d.action('next');
-    const after = { state: d.state, round: d.round, lives: d.snakes.map((s) => s.lives), lens: d.snakes.map((s) => s.body.length), activeShots: d.shots.filter((s) => s.active).length, power: d.powerAvailable };
-    return { over, after };
+    const d = G.debug; d.setRound(2); d.startMatch(); d.skipCountdown();
+    const [red, blue, yellow, green] = d.snakes; d.setNoAI(true);
+    red.invMs = 1e9; d.setBody(red, [[5, 5], [4, 5], [3, 5], [2, 5], [1, 5], [0, 5], [40, 5]], 1);
+    [blue, yellow, green].forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; });
+    d.advance(200);
+    const out = { state: d.state, round: d.round, len: red.body.length, rivals: [blue, yellow, green].map((s) => s.state + ':' + s.lives) };
+    d.setNoAI(false);
+    return out;
   });
-  check('last survivor declared winner', gw.over.state === 'over' && gw.over.winner === 'red' && gw.over.screen === 'over', gw.over);
-  check('winning + Next Round increments round', gw.after.round === 2, gw.after);
-  check('restart fully resets lives/bodies/shots/power-up', gw.after.lives.every((l) => l === 4) && gw.after.lens.every((l) => l === 3) && gw.after.activeShots === 0 && gw.after.power, gw.after);
+  check('last one standing completes the phase (no game over)', gw.state === 'playing' && gw.round === 3, gw);
+  check('growth carries into the next phase', gw.len >= 7, gw);
+  check('eliminated rivals return for the new phase', gw.rivals.every((r) => r === 'respawn:4'), gw);
 
   check('no runtime errors (mechanics)', errors.length === 0, errors);
   await ctx.close();
@@ -336,43 +354,50 @@ console.log('\nMechanics');
 
 
 // ---------------------------------------------------------------------------
-console.log('\nRounds & Boredom');
+console.log('\nPhases & Boredom');
 {
   const { page, ctx, errors } = await newPage();
   const cfg = await page.evaluate(() => {
     const d = G.debug; const out = {};
     const rs = []; for (let r = 1; r <= 40; r++) rs.push(d.roundSettings(r));
-    out.r = rs.slice(0, 8).map((x) => ({ ai: x.aiLevel, tick: x.tickMs, bombs: x.bombs.enabled, rad: +x.bombs.radius.toFixed(2), every: x.bombs.intervalMs, max: x.bombs.maxActive, cd: x.bombs.countdownMs }));
+    out.r = rs.slice(0, 8).map((x) => ({ ai: x.aiLevel, name: x.ai.name, tick: x.tickMs, bombs: x.bombs.enabled, rad: +x.bombs.radius.toFixed(2), every: x.bombs.intervalMs, max: x.bombs.maxActive, cd: x.bombs.countdownMs }));
     const area = d.COLS * d.ROWS;
     out.maxFrac = Math.max(...rs.map((x) => Math.PI * x.bombs.radius ** 2 / area));
     out.monotonic = rs.every((x, i) => i === 0 || (x.aiLevel >= rs[i - 1].aiLevel && x.tickMs <= rs[i - 1].tickMs && x.bombs.radius >= rs[i - 1].bombs.radius && x.bombs.intervalMs <= rs[i - 1].bombs.intervalMs));
     out.minTick = Math.min(...rs.map((x) => x.tickMs));
     out.escapeOk = rs.every((x) => !x.bombs.enabled || x.bombs.countdownMs >= (Math.ceil(x.bombs.radius) + 1) * x.tickMs + 1000);
+    out.ring = rs.map((x) => x.ring);
+    out.goal1 = rs[0].goal;
+    out.modes = {};
+    for (const m of ['easy', 'medium', 'hard']) { const x = d.roundSettings(10, m); out.modes[m] = { ai: x.aiLevel, tick: x.tickMs, cd: x.bombs.countdownMs, every: x.bombs.intervalMs }; }
+    out.p10 = { name: d.roundSettings(10).ai.name }; out.p30 = { ai: d.roundSettings(30).aiLevel, name: d.roundSettings(30).ai.name };
+    for (const m of ['easy', 'hard']) for (let r = 1; r <= 40; r++) { const x = d.roundSettings(r, m); if (Math.PI * x.bombs.radius ** 2 / area > out.maxFrac) out.maxFrac = Math.PI * x.bombs.radius ** 2 / area; if (x.bombs.enabled && x.bombs.countdownMs < (Math.ceil(x.bombs.radius) + 1) * x.tickMs + 1000) out.escapeOk = false; }
     return out;
   });
   const [r1, r2, r3, r4, r5] = cfg.r;
-  console.log('   ', JSON.stringify(cfg.r));
-  check('round 1: no bombs, base AI, normal speed', !r1.bombs && r1.ai === 0 && r1.tick === 130, r1);
-  check('round 2: bombs on, AI & speed unchanged', r2.bombs && r2.ai === r1.ai && r2.tick === r1.tick, r2);
-  check('round 3: harder AI, same speed', r3.ai > r2.ai && r3.tick === r2.tick, r3);
-  check('round 4: harder AI and faster', r4.ai > r3.ai && r4.tick < r3.tick, r4);
-  check('round 5: harder & faster again', r5.ai > r4.ai && r5.tick < r4.tick, r5);
-  check('scaling is monotonic through round 40 and capped', cfg.monotonic && cfg.minTick >= 80, cfg);
+  console.log('   ', JSON.stringify(cfg.r.map((x) => [x.tick, +x.ai.toFixed(2), x.bombs ? `${x.max}x r${x.rad} every ${x.every / 1000}s cd ${x.cd / 1000}s` : '-'])));
+  check('phase 1: no ring, no bombs, gentlest AI, goal 10', !cfg.ring[0] && !r1.bombs && r1.ai === 0 && r1.tick === 135 && cfg.goal1 === 10, { r1, ring: cfg.ring[0], goal: cfg.goal1 });
+  check('phase 2: ring returns, still no bombs, slightly harder', cfg.ring[1] && !r2.bombs && r2.ai > r1.ai && r2.tick === r1.tick, r2);
+  check('phase 3: Boredom starts with a generous countdown', r3.bombs && r3.cd >= 5000 && r3.max === 1, r3);
+  check('phases 4–5 ramp gently (harder, a bit faster)', r4.ai > r3.ai && r5.ai > r4.ai && r4.tick <= r3.tick && r5.tick < r3.tick, { r3, r4, r5 });
+  check('difficulty modes order correctly (phase 10)', cfg.modes.easy.ai < cfg.modes.medium.ai && cfg.modes.medium.ai < cfg.modes.hard.ai && cfg.modes.easy.tick >= cfg.modes.medium.tick && cfg.modes.medium.tick >= cfg.modes.hard.tick && cfg.modes.easy.cd > cfg.modes.medium.cd && cfg.modes.medium.cd > cfg.modes.hard.cd && cfg.modes.easy.every > cfg.modes.hard.every, cfg.modes);
+  check('scaling keeps growing to phase 30 (Legendary)', cfg.p30.ai > 0.95 && cfg.p30.name === 'Legendary' && cfg.p10.name === 'Challenging', { p10: cfg.p10, p30: cfg.p30 });
+  check('scaling is monotonic through phase 40 and capped', cfg.monotonic && cfg.minTick >= 80, cfg.minTick);
   check('a bomb never exceeds 20% of the arena', cfg.maxFrac <= 0.2 + 1e-9, cfg.maxFrac);
   check('every countdown leaves time to escape', cfg.escapeOk);
 
   // Round 1 in play: no bombs ever
   const noBombs = await page.evaluate(() => {
     const d = G.debug; d.chooseColor('red'); d.setAutopilot(true); d.startMatch(); d.skipCountdown();
-    let seen = 0, t = 0; while (t < 60000 && d.state === 'playing') { d.advance(200); t += 200; seen += d.bombs.filter((b) => b.active).length; }
+    let seen = 0, t = 0, reached = 1; while (t < 120000 && d.state === 'playing') { d.advance(200); t += 200; reached = Math.max(reached, d.round); if (d.round < 3) seen += d.bombs.filter((b) => b.active).length; }
     d.setAutopilot(false);
-    return { seen, round: d.round };
+    return { seen, reached };
   });
-  check('round 1 never spawns Boredom', noBombs.seen === 0 && noBombs.round === 1, noBombs);
+  check('no Boredom in phases 1–2', noBombs.seen === 0 && noBombs.reached >= 2, noBombs);
 
   // Round 2 in play: bombs appear, respect max active, never overlap, inside arena
   const r2play = await page.evaluate(() => {
-    const d = G.debug; d.chooseColor('red'); d.setRound(2); d.setAutopilot(true); d.startMatch(); d.skipCountdown();
+    const d = G.debug; d.chooseColor('red'); d.setRound(3); d.setAutopilot(true); d.startMatch(); d.skipCountdown();
     let firstAt = -1, maxActive = 0, overlap = false, outOfBounds = false, maxR = 0, t = 0;
     while (t < 60000 && d.state === 'playing') {
       d.advance(100); t += 100;
@@ -388,12 +413,12 @@ console.log('\nRounds & Boredom');
     d.setAutopilot(false);
     return { firstAt, maxActive, overlap, outOfBounds, maxR, allowed: d.settings.bombs.maxActive, round: d.round };
   });
-  check('round 2 spawns Boredom after the quiet start', r2play.firstAt >= 5000 && r2play.firstAt < 25000, r2play);
+  check('phase 3 spawns Boredom after the quiet start', r2play.firstAt >= 5000 && r2play.firstAt < 30000, r2play);
   check('bombs respect max active, stay in arena, never overlap', r2play.maxActive <= r2play.allowed && !r2play.overlap && !r2play.outOfBounds, r2play);
 
   // Detonation: inside dies, outside survives, body tail inside is cut
   const det = await page.evaluate(() => {
-    const d = G.debug; d.chooseColor('red'); d.setRound(2); d.setNoAI(true); d.startMatch(); d.skipCountdown();
+    const d = G.debug; d.chooseColor('red'); d.setRound(3); d.setNoAI(true); d.startMatch(); d.skipCountdown();
     const [red, blue, yellow, green] = d.snakes; d.clearBombs(); d.bombTimer = 1e9; d.clearSpores();
     d.freeze(green); d.freeze(yellow);
     red.invMs = 0; blue.invMs = 0; red.lives = 4; blue.lives = 4;
@@ -411,17 +436,21 @@ console.log('\nRounds & Boredom');
     d.spawnBomb(25.5, 10, 2, 40);
     d.advance(60);
     const tail = { lives: blue.lives, len: blue.body.length, state: blue.state };
-    // invincible players are not exempt
-    d.clearBombs(); green.lives = 4; d.setBody(green, [[20, 22], [19, 22], [18, 22]], 1); green.invMs = 5000;
-    d.spawnBomb(21, 22, 3, 40); d.advance(60);
-    const inv = { lives: green.lives };
+    // temporary immunity (golden mushroom) and the spawn shield both protect
+    d.clearBombs(); green.lives = 4; d.setBody(green, [[20, 22], [19, 22], [18, 22], [17, 22], [16, 22]], 1); green.invMs = 0; green.immuneMs = 5000;
+    d.spawnBomb(19, 22, 3, 40); d.advance(60);
+    const inv = { lives: green.lives, len: green.body.length };
+    d.clearBombs(); green.immuneMs = 0; green.invMs = 5000; d.setBody(green, [[20, 22], [19, 22], [18, 22]], 1);
+    d.spawnBomb(19, 22, 3, 40); d.advance(60);
+    inv.shieldLives = green.lives;
     d.setNoAI(false);
     return { inside, outside, tail, inv };
   });
   check('player inside Boredom at detonation loses a life', det.inside.lives === 3 && det.inside.state === 'respawn', det.inside);
   check('player outside the circle survives untouched', det.outside.lives === 4 && det.outside.state === 'alive' && det.outside.len === 3, det.outside);
   check('head outside, tail inside: only the tail is blown off', det.tail.lives === 4 && det.tail.state === 'alive' && det.tail.len < 6 && det.tail.len >= 1, det.tail);
-  check('invincibility does not protect from Boredom', det.inv.lives === 3, det.inv);
+  check('immunity protects from Boredom (no life or length lost)', det.inv.lives === 4 && det.inv.len === 5, det.inv);
+  check('spawn shield protects from Boredom', det.inv.shieldLives === 4, det.inv);
 
   // AI escapes Boredom when it has time
   const esc = await page.evaluate(() => {
@@ -453,8 +482,8 @@ console.log('\nRounds & Boredom');
     return { before, outScreen, after: { round: d.round, ai: d.settings.aiLevel, tick: d.tickMs, bombs: d.bombs.filter((b) => b.active).length, state: d.state, bombsEnabled: d.settings.bombs.enabled } };
   });
   check('losing the last life ends the run (game over screen)', reset.outScreen === 'out', reset);
-  check('new game resets to Round 1 with base AI, speed, no bombs', reset.after.round === 1 && reset.after.ai === 0 && reset.after.tick === 130 && reset.after.bombs === 0 && !reset.after.bombsEnabled, reset);
-  check('round 6 was harder & faster before reset', reset.before.ai > 0 && reset.before.tick < 130, reset.before);
+  check('new game resets to Phase 1 with base AI, speed, no bombs', reset.after.round === 1 && reset.after.ai === 0 && reset.after.tick === 135 && reset.after.bombs === 0 && !reset.after.bombsEnabled, reset);
+  check('phase 6 was harder & faster before reset', reset.before.ai > 0 && reset.before.tick < 135, reset.before);
 
   // human death clears active bombs
   const hd = await page.evaluate(() => {
@@ -467,7 +496,7 @@ console.log('\nRounds & Boredom');
 
   // Quit run resets the round
   const quit = await page.evaluate(() => { const d = G.debug; d.chooseColor('red'); d.setRound(4); d.startMatch(); d.pause(); d.action('quit'); return { round: d.round, tick: d.tickMs }; });
-  check('quitting mid-run resets to Round 1', quit.round === 1 && quit.tick === 130, quit);
+  check('quitting mid-run resets to Phase 1', quit.round === 1 && quit.tick === 135, quit);
 
   // Z pause: true freeze, no jump on resume
   await page.evaluate(() => { const d = G.debug; d.chooseColor('red'); d.setRound(5); d.startMatch(); d.skipCountdown(); d.snakes[0].invMs = 1e9; d.spawnBomb(30, 13, 3, 6000); });
@@ -488,12 +517,12 @@ console.log('\nRounds & Boredom');
   await page.evaluate(() => { const d = G.debug; d.clearBombs(); d.spawnBomb(12, 13, 4, 5000); d.spawnBomb(30, 8, 6, 2600); d.spawnBomb(31, 20, 3, 1200); });
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(shots, 'boredom.png') });
-  check('no runtime errors (rounds & Boredom)', errors.length === 0, errors);
+  check('no runtime errors (phases & Boredom)', errors.length === 0, errors);
   await ctx.close();
 }
 
 // ---------------------------------------------------------------------------
-console.log('\nStarting-round selection');
+console.log('\nStarting-phase & difficulty selection');
 {
   const { page, ctx, errors } = await newPage();
   const val = () => page.evaluate(() => document.querySelector('.ag-overlay.ag-show .ag-rs-val b')?.textContent);
@@ -508,7 +537,7 @@ console.log('\nStarting-round selection');
   check('arrow keys adjust the round', (await val()) === '5');
   await page.keyboard.press('ArrowLeft');
   const info = await page.evaluate(() => document.querySelector('.ag-rs-info').textContent);
-  check('selector shows the round conditions', /Boredom/.test(info) && /Hard/.test(info), info);
+  check('selector shows the phase conditions', /Boredom/.test(info) && /Rivals: /.test(info), info);
   // hold to repeat
   const plus = await page.locator('[data-step="1"]').boundingBox();
   await page.mouse.move(plus.x + plus.width / 2, plus.y + plus.height / 2);
@@ -525,14 +554,11 @@ console.log('\nStarting-round selection');
   // natural progression from a chosen start
   const nxt = await page.evaluate(() => {
     const d = G.debug; d.skipCountdown();
-    const [r, b, y, g] = d.snakes; d.setNoAI(true);
-    [r, b, g].forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; });
-    y.invMs = 1e9; d.clearBombs(); d.bombTimer = 1e9;
-    d.advance(1500);
-    const over = d.screen; d.action('next'); d.setNoAI(false);
-    return { over, round: d.round, ai: d.settings.aiLevel, want: d.roundSettings(5).aiLevel, tick: d.tickMs, wantTick: d.roundSettings(5).tickMs };
+    const y = d.snakes[2]; y.invMs = 1e9;
+    d.addUnits(d.settings.goal);
+    return { round: d.round, ai: d.settings.aiLevel, want: d.roundSettings(5, d.mode).aiLevel, tick: d.tickMs, wantTick: d.roundSettings(5, d.mode).tickMs, state: d.state };
   });
-  check('winning advances naturally to the next round', nxt.over === 'over' && nxt.round === 5 && nxt.ai === nxt.want && nxt.tick === nxt.wantTick, nxt);
+  check('meeting the goal advances naturally to the next phase', nxt.state === 'playing' && nxt.round === 5 && nxt.ai === nxt.want && nxt.tick === nxt.wantTick, nxt);
 
   // death -> game over -> picker defaults to 1, color kept, clean start
   const death = await page.evaluate(() => {
@@ -587,23 +613,162 @@ console.log('\nStarting-round selection');
   check('iPhone: no runtime errors', errors.length === 0, errors);
   await ctx.close();
 }
+
 // ---------------------------------------------------------------------------
-console.log('\nAI soak test (all four AI-driven, many matches, accelerated)');
+console.log('\nPhase 1, power-ups & difficulty');
+{
+  const { page, ctx, errors } = await newPage();
+  // Phase 1 goal -> full-pause menu
+  await page.click('.ag-pick[data-color="red"]');
+  const modeDefault = await page.evaluate(() => ({ mode: G.debug.mode, on: document.querySelector('.ag-mode.ag-on')?.dataset.mode }));
+  check('difficulty slider defaults to Medium', modeDefault.mode === 'medium' && modeDefault.on === 'medium', modeDefault);
+  await page.click('[data-act="start"]');
+  const p1 = await page.evaluate(() => {
+    const d = G.debug; d.skipCountdown();
+    const red = d.snakes[0]; red.invMs = 1e9;
+    const out = { ring: Array.from(d.OBSTACLE).some(Boolean), round: d.round, goalText: document.querySelector('.ag-goal b').textContent };
+    // collect 9 then 1 more by eating real spores
+    d.setNoAI(true); d.clearSpores();
+    for (let i = 0; i < 10; i++) { d.setBody(red, [[5, 15], [4, 15], [3, 15]].concat(red.body.slice(3).map((b) => [b.x, b.y])), 1); d.placeSpore(6, 15, 'red'); d.tick(); if (i === 8) out.before = { state: d.state, units: d.phaseUnits }; }
+    out.after = { state: d.state, screen: d.screen, units: d.phaseUnits, len: red.body.length, title: document.querySelector('.ag-overlay.ag-show .ag-h')?.textContent };
+    out.heads = d.snakes.map((s) => s.body[0] ? s.body[0].x + ',' + s.body[0].y : '-').join('|');
+    return out;
+  });
+  check('Phase 1 has no center ring and shows the goal', !p1.ring && p1.round === 1 && p1.goalText === '0/10', p1);
+  check('collecting 10 opens "PHASE 1 COMPLETE"', p1.before.state === 'playing' && p1.after.screen === 'phase1' && p1.after.title === 'PHASE 1 COMPLETE', p1);
+  await page.waitForTimeout(700);
+  const frozen = await page.evaluate(() => G.debug.snakes.map((s) => s.body[0] ? s.body[0].x + ',' + s.body[0].y : '-').join('|'));
+  check('the game is fully paused during the menu', frozen === p1.heads && (await page.evaluate(() => G.debug.state)) === 'paused', { frozen, was: p1.heads });
+  await page.screenshot({ path: join(shots, 'phase1-complete.png') });
+  await page.click('[data-act="continue"]');
+  const cont = await page.evaluate(() => { const d = G.debug; const red = d.snakes[0]; d.setBody(red, red.body.map((b) => [b.x, b.y]), 1); return { state: d.state, round: d.round, next: !document.querySelector('.ag-nextbtn').hidden, len: red.body.length }; });
+  check('"Continue playing" stays in Phase 1 with a PHASE 2 button', cont.state === 'playing' && cont.round === 1 && cont.next, cont);
+  const more = await page.evaluate(() => { const d = G.debug; const red = d.snakes[0]; for (let i = 0; i < 5; i++) { d.setBody(red, [[5, 15], [4, 15], [3, 15]].concat(red.body.slice(3).map((b) => [b.x, b.y])), 1); d.placeSpore(6, 15, 'red'); d.tick(); } return { screen: d.screen, state: d.state, len: red.body.length, units: d.phaseUnits }; });
+  check('can keep growing in Phase 1 (menu not shown again)', more.state === 'playing' && more.screen === null && more.len > cont.len, more);
+  await page.click('.ag-nextbtn');
+  const p2 = await page.evaluate(() => { const d = G.debug; const red = d.snakes[0]; return { round: d.round, len: red.body.length, pending: d.ringPending, ringCells: Array.from(d.OBSTACLE).filter(Boolean).length, mask: Array.from(d.RING_MASK).filter(Boolean).length }; });
+  check('PHASE 2 button advances and keeps growth', p2.round === 2 && p2.len === more.len, p2);
+  const ringUp = await page.evaluate(() => { const d = G.debug; d.setNoAI(false); for (let i = 0; i < 60; i++) d.tick(); let underSnake = false; for (const s of d.snakes) for (const b of s.body) if (d.OBSTACLE[b.y * 41 + b.x]) underSnake = true; return { cells: Array.from(d.OBSTACLE).filter(Boolean).length, mask: Array.from(d.RING_MASK).filter(Boolean).length, underSnake }; });
+  check('the ring rises in Phase 2 without trapping anyone', ringUp.cells === ringUp.mask && !ringUp.underSnake, ringUp);
+
+  // enter phase 2 directly from the menu
+  const e2 = await page.evaluate(() => {
+    const d = G.debug; d.chooseColor('blue'); d.startMatch(); d.skipCountdown();
+    const blue = d.snakes[1]; blue.invMs = 1e9; d.setNoAI(true);
+    d.setBody(blue, [[10, 10], [9, 10], [8, 10], [7, 10], [6, 10], [5, 10]], 1);
+    d.addUnits(10);
+    const menu = d.screen; d.action('enter2');
+    return { menu, round: d.round, state: d.state, len: blue.body.length };
+  });
+  check('"Enter Phase 2" advances and keeps length', e2.menu === 'phase1' && e2.round === 2 && e2.state === 'playing' && e2.len === 6, e2);
+
+  // full moon: +3 at the center, respawns
+  const moon = await page.evaluate(() => {
+    const d = G.debug; d.chooseColor('red'); d.startMatch(); d.skipCountdown(); d.setNoAI(true);
+    const [red, ...rest] = d.snakes; rest.forEach((s) => d.freeze(s)); red.invMs = 1e9;
+    d.setBody(red, [[d.CX, d.CY + 2], [d.CX, d.CY + 3], [d.CX, d.CY + 4]], 0);
+    d.tick(); d.tick();
+    const len = red.body.length, gone = !d.powerAvailable, units = d.phaseUnits;
+    d.setBody(red, [[3, 10], [2, 10], [1, 10]], 2);
+    let t = 0; while (t < d.CONST.POWER_RESPAWN_MS + 500) { d.setBody(red, [[3, 10], [2, 10], [1, 10]], 2); d.advance(250); t += 250; }
+    return { len, gone, units, back: d.powerAvailable };
+  });
+  check('full moon grants +3 growth (and counts toward the goal)', moon.len === 6 && moon.gone && moon.units === 3, moon);
+  check('full moon respawns', moon.back, moon);
+
+  // golden mushroom: valid random spawns
+  const gs = await page.evaluate(() => {
+    const d = G.debug; d.chooseColor('red'); d.setRound(5); d.startMatch(); d.skipCountdown();
+    d.spawnBomb(10, 13, 4, 1e9);
+    const spots = new Set(); let bad = [];
+    for (let i = 0; i < 200; i++) {
+      d.golden.active = false;
+      if (!d.spawnGolden()) continue;
+      const g = d.golden; spots.add(g.x + ',' + g.y);
+      if (d.OBSTACLE[g.y * 41 + g.x] || d.RING_MASK[g.y * 41 + g.x]) bad.push('ring');
+      if (g.x === d.CX && g.y === d.CY) bad.push('center');
+      if (Math.hypot(g.x - 10, g.y - 13) <= 4) bad.push('bomb');
+      for (const s of d.snakes) for (const b of s.body) if (b.x === g.x && b.y === g.y) bad.push('body');
+    }
+    d.golden.active = false; d.clearBombs();
+    return { distinct: spots.size, bad: [...new Set(bad)] };
+  });
+  check('golden mushroom spawns at random valid spots', gs.distinct > 50 && gs.bad.length === 0, gs);
+  const gt = await page.evaluate(() => {
+    const d = G.debug; d.goldenTimer = 1e9; d.golden.active = false; d.advance(16);
+    const t0 = d.golden.active; d.goldenTimer = 10; d.advance(50);
+    return { before: t0, after: d.golden.active };
+  });
+  check('golden mushroom appears periodically', !gt.before && gt.after, gt);
+
+  // immunity: grant, bumps, bombs, shots, expiry
+  const im = await page.evaluate(() => {
+    const d = G.debug; d.chooseColor('red'); d.setRound(4); d.startMatch(); d.skipCountdown(); d.setNoAI(true);
+    const [red, blue, yellow, green] = d.snakes; d.freeze(yellow); d.freeze(green); d.clearSpores(); d.clearBombs(); d.bombTimer = 1e9; d.goldenTimer = 1e9;
+    red.invMs = 0; blue.invMs = 0; red.lives = 4; blue.lives = 4;
+    d.setBody(red, [[10, 20], [9, 20], [8, 20]], 1);
+    d.golden.active = true; d.golden.x = 11; d.golden.y = 20; d.golden.age = 0;
+    d.tick();
+    const granted = red.immuneMs;
+    // red (len 3, immune) rams much longer blue
+    d.setBody(blue, [[14, 23], [14, 22], [14, 21], [14, 20], [14, 19], [14, 18], [14, 17], [14, 16]], 2);
+    d.setBody(red, [[12, 20], [11, 20], [10, 20]], 1);
+    d.tick(); d.tick();
+    const bump = { red: red.lives, redLen: red.body.length, blue: blue.lives };
+    // shot at immune red does nothing
+    blue.state = 'alive'; blue.invMs = 0; d.setBody(blue, [[20, 5], [21, 5], [22, 5], [23, 5]], 3); blue.shotCd = 0;
+    d.setBody(red, [[16, 5], [15, 5], [14, 5]], 2);
+    const lenBefore = red.body.length; d.fire(blue);
+    d.setBody(blue, [[30, 22], [31, 22], [32, 22]], 3);
+    for (let i = 0; i < 10; i++) { d.setBody(red, [[16, 5], [15, 5], [14, 5]], 2); d.advance(16.7); }
+    const shot = { len: red.body.length, before: lenBefore, lives: red.lives };
+    // expiry
+    d.advance(red.immuneMs + 100);
+    return { granted, bump, shot, expired: red.immuneMs === 0, warnMs: d.BALANCE.golden.warnMs, dur: d.BALANCE.golden.immunityMs };
+  });
+  check('golden mushroom grants 8s immunity', im.granted === 8000 && im.dur === 8000, im);
+  check('immune player beats a longer rival at no cost', im.bump.red === 4 && im.bump.redLen === 3 && im.bump.blue === 3, im.bump);
+  check('shots do no damage to an immune player', im.shot.len === im.shot.before && im.shot.lives === 4, im.shot);
+  check('immunity expires', im.expired, im);
+  await page.evaluate(() => { const d = G.debug; d.chooseColor('green'); d.setRound(4); d.startMatch(); d.skipCountdown(); const g = d.snakes[3]; g.immuneMs = 6000; d.golden.active = true; d.golden.x = 30; d.golden.y = 8; d.golden.age = 0; d.spawnBomb(12, 13, 3.5, 4000); });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(shots, 'immunity-moon-golden.png') });
+
+  // difficulty slider changes real settings and survives game over
+  await page.evaluate(() => { G.debug.action('quit'); });
+  await page.click('.ag-pick[data-color="yellow"]');
+  await page.click('[data-mode="easy"]');
+  await page.evaluate(() => G.debug.setStartRound(10));
+  const easyInfo = await page.evaluate(() => document.querySelector('.ag-rs-info').textContent);
+  await page.click('[data-mode="hard"]');
+  const hardInfo = await page.evaluate(() => document.querySelector('.ag-rs-info').textContent);
+  await page.click('[data-act="start"]');
+  const hs = await page.evaluate(() => { const d = G.debug; const want = d.roundSettings(10, 'hard'); return { mode: d.mode, round: d.round, tick: d.tickMs, want: want.tickMs, cd: d.settings.bombs.countdownMs, wantCd: want.bombs.countdownMs }; });
+  check('difficulty slider + phase picker start the right settings', hs.mode === 'hard' && hs.round === 10 && hs.tick === hs.want && hs.cd === hs.wantCd, hs);
+  check('picker preview reflects difficulty', easyInfo !== hardInfo, { easyInfo, hardInfo });
+  const go = await page.evaluate(() => { const d = G.debug; d.skipCountdown(); const y = d.snakes[2]; y.lives = 1; y.invMs = 0; y.immuneMs = 0; d.setBody(y, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); return { screen: d.screen, start: d.startRound, slider: document.querySelector('.ag-overlay.ag-show .ag-mode.ag-on')?.dataset.mode }; });
+  check('Game Over keeps the difficulty, resets phase to 1', go.screen === 'out' && go.start === 1 && go.slider === 'hard', go);
+
+  // head size + solid color
+  const head = await page.evaluate(() => G.debug.BALANCE.headScale);
+  check('head is about one cell (segment-sized)', head >= 0.9 && head <= 1.25, head);
+  check('no runtime errors (phase 1 / power-ups / difficulty)', errors.length === 0, errors);
+  await ctx.close();
+}
+// ---------------------------------------------------------------------------
+console.log('\nSoak test (AI-driven player, all modes, accelerated)');
 {
   const { page, ctx, errors } = await newPage();
   const soak = await page.evaluate(() => {
     const d = G.debug;
     const COLS = d.COLS, ROWS = d.ROWS;
-    const stats = { matches: 0, winners: {}, ticks: 0, shotsFired: 0, invariantErrors: [], deaths: 0, spores: 0, maxLen: 0, aiDodges: 0, matchMs: [] };
-    for (let streak = 0; streak < 5; streak++) {
-      d.setRound(1 + streak * 2);
-      for (let m = 0; m < 4; m++) {
-        d.chooseColor(['red', 'blue', 'yellow', 'green'][m]);
-        d.setRound(1 + streak * 2);
-        d.setAutopilot(true);
-        d.startMatch(); d.skipCountdown();
+    const stats = { runs: {}, invariantErrors: [], maxLen: 0 };
+    for (const m of ['easy', 'medium', 'hard']) {
+      stats.runs[m] = [];
+      for (let i = 0; i < 2; i++) {
+        d.chooseColor(['red', 'blue', 'yellow', 'green'][i]); d.setMode(m); d.setAutopilot(true); d.startMatch(); d.skipCountdown();
         let t = 0;
-        while (d.state === 'playing' && t < 6 * 60 * 1000) {
+        while (d.state === 'playing' && t < 5 * 60 * 1000) {
           d.advance(130); t += 130;
           for (const s of d.snakes) {
             if (s.state === 'alive') {
@@ -616,29 +781,28 @@ console.log('\nAI soak test (all four AI-driven, many matches, accelerated)');
               stats.maxLen = Math.max(stats.maxLen, s.body.length);
             }
             if (s.lives < 0) stats.invariantErrors.push('negative lives');
+            if (s.immuneMs < 0) stats.invariantErrors.push('negative immunity');
           }
+          if (d.golden.active && d.OBSTACLE[d.golden.y * COLS + d.golden.x]) stats.invariantErrors.push('golden in obstacle');
         }
-        stats.matches++;
-        stats.matchMs.push(t);
-        const w = d.winner ? d.winner.color : (d.state === 'playing' ? 'timeout' : 'draw');
-        stats.winners[w] = (stats.winners[w] || 0) + 1;
+        stats.runs[m].push(d.round);
       }
     }
     d.setAutopilot(false);
     stats.invariantErrors = [...new Set(stats.invariantErrors)].slice(0, 10);
     return stats;
   });
-  console.log('   ', JSON.stringify({ matches: soak.matches, winners: soak.winners, maxLen: soak.maxLen, avgMatchSec: Math.round(soak.matchMs.reduce((a, b) => a + b, 0) / soak.matchMs.length / 1000) }));
-  check('AI matches finish with a winner', !soak.winners.timeout, soak.winners);
-  check('no invariant violations during AI play', soak.invariantErrors.length === 0, soak.invariantErrors);
-  check('AI grows (collects own spores)', soak.maxLen >= 8, soak.maxLen);
+  console.log('    phases reached in 5 min:', JSON.stringify(soak.runs), 'maxLen', soak.maxLen);
+  check('AI-driven player gets past the intro phases', Object.values(soak.runs).flat().every((r) => r >= 3), soak.runs);
+  check('no invariant violations during play', soak.invariantErrors.length === 0, soak.invariantErrors);
+  check('snakes grow', soak.maxLen >= 8, soak.maxLen);
   check('no runtime errors (soak)', errors.length === 0, errors);
 
   // AI dodge test: shot fired straight at an AI with room to dodge
   const dodge = await page.evaluate(() => {
     const d = G.debug; let dodged = 0; const trials = 40;
     for (let i = 0; i < trials; i++) {
-      d.chooseColor('red'); d.setRound(6); d.setAutopilot(false); d.setNoAI(false); d.startMatch(); d.skipCountdown();
+      d.chooseColor('red'); d.setRound(30); d.setAutopilot(false); d.setNoAI(false); d.startMatch(); d.skipCountdown();
       d.clearBombs(); d.bombTimer = 1e9;
       const [red, blue, yellow, green] = d.snakes;
       d.freeze(yellow); d.freeze(green); d.clearSpores();
@@ -653,7 +817,7 @@ console.log('\nAI soak test (all four AI-driven, many matches, accelerated)');
     }
     return { dodged, trials };
   });
-  check('AI dodges most incoming shots (Master)', dodge.dodged / dodge.trials >= 0.6, dodge);
+  check('AI dodges most incoming shots (Phase 30)', dodge.dodged / dodge.trials >= 0.6, dodge);
   await ctx.close();
 }
 

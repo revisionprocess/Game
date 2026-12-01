@@ -21,7 +21,7 @@
   const CY = 13;
 
   const STEP_MS = 1000 / 60;      // fixed simulation step
-  // Snake step time is set per round by roundSettings() (see ROUND_TUNING).
+  // Snake step time is set per phase by roundSettings() (see BALANCE).
   const START_LEN = 3;
   const START_LIVES = 4;
   const RESPAWN_DELAY_MS = 1600;
@@ -37,8 +37,6 @@
   const SPORE_SPAWN_MS = 650;
   const SPORE_LIFE_MS = 30000;
 
-  const POWER_GROWTH = 3;
-  const POWER_RESPAWN_MS = 20000;
 
   const RING_MIN = 4.55;          // central ring obstacle radius band (cells)
   const RING_MAX = 6.1;
@@ -63,81 +61,128 @@
     green: { name: 'Green', main: '#37d06e', light: '#9eefb7', dark: '#127a3a', face: '#c3f5d2', spot: '#effff3' }
   };
   const GOLD = { name: 'Gold', main: '#ffc83a', light: '#fff0a8', dark: '#9a6400', face: '#fff3c9', spot: '#ffffff' };
+  const MOON = { main: '#f4ecc8', light: '#fffbe8', dark: '#c9bf98' };
   const OUTLINE = '#1b1016';
 
-  // AI difficulty ladder (index grows with the human's win streak).
-  const DIFFICULTY = [
-    { name: 'Easy', shootChance: 0.16, shootRange: 7, shootMinLen: 5, dodge: 0.45, mistake: 0.12, noise: 30, huntAdv: 7, huntMin: 10, humanShotFactor: 0.4, humanHuntPenalty: 60 },
-    { name: 'Normal', shootChance: 0.28, shootRange: 9, shootMinLen: 5, dodge: 0.65, mistake: 0.07, noise: 20, huntAdv: 6, huntMin: 9, humanShotFactor: 0.75, humanHuntPenalty: 30 },
-    { name: 'Hard', shootChance: 0.42, shootRange: 11, shootMinLen: 4, dodge: 0.8, mistake: 0.04, noise: 12, huntAdv: 5, huntMin: 8, humanShotFactor: 1, humanHuntPenalty: 10 },
-    { name: 'Expert', shootChance: 0.58, shootRange: 12, shootMinLen: 4, dodge: 0.9, mistake: 0.02, noise: 8, huntAdv: 4, huntMin: 7, humanShotFactor: 1, humanHuntPenalty: 0 },
-    { name: 'Master', shootChance: 0.72, shootRange: 13, shootMinLen: 3, dodge: 0.97, mistake: 0, noise: 5, huntAdv: 3, huntMin: 6, humanShotFactor: 1, humanHuntPenalty: 0 },
-    { name: 'Legend', shootChance: 0.82, shootRange: 14, shootMinLen: 3, dodge: 0.99, mistake: 0, noise: 4, huntAdv: 2, huntMin: 5, humanShotFactor: 1, humanHuntPenalty: 0 }
-  ];
+  // ====================================================================
+  // BALANCE — every gameplay tuning value lives here.
+  // A run moves through numbered PHASES. Phase 1 = Growth, 2 = Competition,
+  // 3+ = Boredom; pressure then ramps smoothly up to phase 30 (and holds).
+  // ====================================================================
+  const BALANCE = {
+    // --- phase goals (own-color spores collected this phase; the full moon counts as its growth) ---
+    phase1Goal: 10,               // Phase 1: collect this many, then the "Phase 1 complete" menu appears
+    phaseGoalBase: 12,            // Phase 2 goal
+    phaseGoalStep: 2,             // +this per later phase
+    phaseGoalMax: 40,
+    // Being the last snake standing also completes a phase.
 
-  // ====================================================================
-  // ROUND PROGRESSION — all difficulty tuning lives here.
-  // A run starts at Round 1; winning a round advances to the next one;
-  // losing ends the run and the next game starts again at Round 1.
-  // ====================================================================
-  const ROUND_TUNING = {
-    // AI: rounds before aiStartRound use DIFFICULTY[0]; each later round steps up one level (capped at the table end).
-    aiStartRound: 3,
-    // Game speed: snake step time in ms (lower = faster).
-    baseTickMs: 130,
-    speedStartRound: 4,         // first round that is faster
-    tickStepMs: 8,              // faster by this much per round from speedStartRound on
-    minTickMs: 88,              // speed cap
-    // Boredom Bombs
+    // --- what each phase introduces ---
+    ringFromPhase: 2,             // the center ring ("cornucopia") rises in this phase
+    bombsFromPhase: 3,            // Boredom starts here
+    phase1PassiveAI: true,        // Phase 1 rivals never shoot at or hunt the player
+
+    // --- rewards between phases ---
+    reviveRivalsEachPhase: true,  // eliminated rivals come back with full lives when a new phase starts
+    lifeBonusEveryPhases: 5,      // +1 life each time you complete this many phases
+    maxLives: 6,
+
+    // --- difficulty modes (setup slider) ---
+    modes: {
+      easy:   { label: 'Easy',   phaseScale: 0.7, bombCountdownMul: 1.3,  bombIntervalMul: 1.35, minTickMs: 104, goldenIntervalMul: 0.8 },
+      medium: { label: 'Medium', phaseScale: 1.0, bombCountdownMul: 1.0,  bombIntervalMul: 1.0,  minTickMs: 94,  goldenIntervalMul: 1.0 },
+      hard:   { label: 'Hard',   phaseScale: 1.3, bombCountdownMul: 0.85, bombIntervalMul: 0.8,  minTickMs: 86,  goldenIntervalMul: 1.25 }
+    },
+    defaultMode: 'medium',
+
+    // --- overall scaling: AI strength goes from `aiFrom` (phase 1) to `aiTo` (phase `curvePhases`) ---
+    curvePhases: 30,
+    curveExponent: 1.15,          // >1 = gentler early, steeper late
+    aiFrom: { goldenRange: 6, shootChance: 0.05, shootRange: 6,  shootMinLen: 7, dodge: 0.30, mistake: 0.16, noise: 36, huntAdv: 10, huntMin: 14, humanShotFactor: 0.2, humanHuntPenalty: 100 },
+    aiTo:   { goldenRange: 60, shootChance: 0.85, shootRange: 14, shootMinLen: 3, dodge: 0.99, mistake: 0.00, noise: 4,  huntAdv: 2,  huntMin: 5,  humanShotFactor: 1.0, humanHuntPenalty: 0 },
+    aiRampEveryMs: 40000,         // within one phase, rivals get a little bolder every this long...
+    aiRampMax: 2,                 // ...up to this many steps (stops stalemates)
+    // labels shown in the phase picker (by phase number)
+    bands: [[3, 'Gentle'], [6, 'Rising'], [10, 'Challenging'], [15, 'Difficult'], [20, 'Brutal'], [25, 'Relentless'], [Infinity, 'Legendary']],
+
+    // --- game speed: ms per snake step (lower = faster) ---
+    baseTickMs: 135,
+    gentlePhases: 3,              // no speed-up before this phase
+    tickStepMs: 1.8,              // faster by this per (effective) phase after that, down to the mode's minTickMs
+
+    // --- Boredom Bombs ---
     bomb: {
-      startRound: 2,            // first round with bombs
-      firstDelayMs: 6000,       // quiet time at the start of a round
-      baseIntervalMs: 14000,    // time between bombs in the first bomb round
-      intervalStepMs: 1600,     // ...shorter by this each later round
-      minIntervalMs: 5500,
-      baseRadius: 3.2,          // cells
-      radiusStep: 0.8,          // cells per round
-      maxAreaFraction: 0.2,     // a single bomb never covers more than 20% of the arena
-      radiusJitter: 0.25,       // each bomb is 75–100% of the round's radius
-      baseCountdownMs: 4500,
-      countdownStepMs: 150,
-      minCountdownMs: 3000,
-      escapeMarginMs: 1300,     // countdown is always >= time to walk out from the center + this
-      maxActiveByRound: [0, 0, 1, 1, 2, 2, 3],   // index = round; last value repeats
-      detonationMs: 450         // length of the blast flash
-    }
-  };
-  const BOMB_MAX_RADIUS = Math.sqrt(ROUND_TUNING.bomb.maxAreaFraction * COLS * ROWS / Math.PI);
+      firstDelayMs: 7000,         // quiet time when bombs first switch on
+      baseIntervalMs: 18000, intervalStepMs: 560, minIntervalMs: 4500,
+      baseRadius: 2.8, radiusStep: 0.2,       // cells
+      maxAreaFraction: 0.2,       // a single bomb never covers more than 20% of the arena
+      radiusJitter: 0.25,         // each bomb is 75–100% of the phase's radius
+      baseCountdownMs: 6000, countdownStepMs: 110, minCountdownMs: 2800,
+      escapeMarginMs: 1300,       // countdown is always >= time to walk out from the center + this
+      maxActiveBase: 1, maxActiveEveryPhases: 6, maxActiveCap: 4,
+      detonationMs: 450
+    },
 
-  function roundSettings(round) {
-    const T = ROUND_TUNING, B = T.bomb;
+    // --- Full Moon (center growth) ---
+    moon: { growth: 3, respawnMs: 20000 },
+
+    // --- Golden Mushroom (temporary immunity) ---
+    golden: { firstDelayMs: 12000, intervalMs: 24000, lifetimeMs: 12000, immunityMs: 8000, warnMs: 2000 },
+
+    // --- look ---
+    headScale: 1.12               // head size in cells (a body segment is ~0.9)
+  };
+  const BOMB_MAX_RADIUS = Math.sqrt(BALANCE.bomb.maxAreaFraction * COLS * ROWS / Math.PI);
+
+  function phaseGoal(phase) {
+    if (phase <= 1) return BALANCE.phase1Goal;
+    return Math.min(BALANCE.phaseGoalMax, BALANCE.phaseGoalBase + (phase - 2) * BALANCE.phaseGoalStep);
+  }
+
+  // One function turns (phase, mode) into every phase-dependent setting.
+  // Used both for natural progression and for a chosen starting phase.
+  function roundSettings(round, modeKey) {
+    const B = BALANCE, BB = B.bomb;
+    const mode = B.modes[modeKey] || B.modes[B.defaultMode];
     const r = Math.max(1, round | 0);
-    const aiLevel = Math.min(DIFFICULTY.length - 1, Math.max(0, r - T.aiStartRound + 1));
-    const tickMs = Math.max(T.minTickMs, T.baseTickMs - Math.max(0, r - T.speedStartRound + 1) * T.tickStepMs);
-    const k = r - B.startRound; // bomb rounds elapsed (0 = first bomb round)
+    const eff = 1 + (r - 1) * mode.phaseScale;                        // effective phase for scaling
+    const t = Math.pow(Math.min(1, (eff - 1) / (B.curvePhases - 1)), B.curveExponent);
+    const ai = {};
+    for (const key in B.aiFrom) ai[key] = B.aiFrom[key] + (B.aiTo[key] - B.aiFrom[key]) * t;
+    for (const key of ['shootRange', 'shootMinLen', 'huntAdv', 'huntMin', 'goldenRange']) ai[key] = Math.round(ai[key]);
+    ai.name = B.bands.find((b) => r <= b[0])[1];
+    if (r === 1 && B.phase1PassiveAI) { ai.humanShotFactor = 0; ai.humanHuntPenalty = 10000; }
+    const tickMs = Math.round(Math.max(mode.minTickMs, B.baseTickMs - Math.max(0, eff - B.gentlePhases) * B.tickStepMs));
+    const k = Math.max(0, eff - B.bombsFromPhase);                    // effective phases of Boredom so far
     const bombs = {
-      enabled: r >= B.startRound,
-      intervalMs: Math.max(B.minIntervalMs, B.baseIntervalMs - Math.max(0, k) * B.intervalStepMs),
-      radius: Math.min(BOMB_MAX_RADIUS, B.baseRadius + Math.max(0, k) * B.radiusStep),
-      maxActive: B.maxActiveByRound[Math.min(r, B.maxActiveByRound.length - 1)],
+      enabled: r >= B.bombsFromPhase,
+      intervalMs: Math.round(Math.max(BB.minIntervalMs, BB.baseIntervalMs - k * BB.intervalStepMs) * mode.bombIntervalMul),
+      radius: Math.min(BOMB_MAX_RADIUS, BB.baseRadius + k * BB.radiusStep),
+      maxActive: Math.min(BB.maxActiveCap, BB.maxActiveBase + Math.floor(k / BB.maxActiveEveryPhases)),
       countdownMs: 0
     };
-    bombs.countdownMs = Math.max(B.minCountdownMs, B.baseCountdownMs - Math.max(0, k) * B.countdownStepMs,
-      Math.ceil(bombs.radius + 1) * tickMs + B.escapeMarginMs);
-    return { round: r, aiLevel, tickMs, bombs };
+    bombs.countdownMs = Math.round(Math.max(BB.minCountdownMs * mode.bombCountdownMul,
+      Math.max(BB.minCountdownMs, BB.baseCountdownMs - k * BB.countdownStepMs) * mode.bombCountdownMul,
+      Math.ceil(bombs.radius + 1) * tickMs + BB.escapeMarginMs));
+    return {
+      round: r, phase: r, mode: modeKey in B.modes ? modeKey : B.defaultMode, ai, aiLevel: t, tickMs, bombs,
+      ring: r >= B.ringFromPhase,
+      goal: phaseGoal(r),
+      goldenIntervalMs: Math.round(B.golden.intervalMs * mode.goldenIntervalMul)
+    };
   }
 
   // ====================================================================
   // STATIC GRID HELPERS (shared by all instances)
   // ====================================================================
-  const OBSTACLE = new Uint8Array(N);
+  const RING_MASK = new Uint8Array(N);   // cells of the center ring when it's up
   (function buildRing() {
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
         const dx = x - CX, dy = y - CY;
         const d = Math.sqrt(dx * dx + dy * dy);
         const inGap = Math.abs(dx) <= 1 || Math.abs(dy) <= 1;
-        if (d >= RING_MIN && d <= RING_MAX && !inGap) OBSTACLE[y * COLS + x] = 1;
+        if (d >= RING_MIN && d <= RING_MAX && !inGap) RING_MASK[y * COLS + x] = 1;
       }
     }
   })();
@@ -225,6 +270,22 @@
 .ag-rs-val{min-width:150px;font-size:22px;font-weight:900;letter-spacing:.08em}
 .ag-rs-val b{color:#ffd23f;font-size:34px;margin-left:6px}
 .ag-rs-info{font-size:12px;opacity:.7;margin-top:6px;min-height:15px}
+.ag-modesel{padding-bottom:12px}
+.ag-slider{position:relative;display:grid;grid-template-columns:repeat(3,1fr);margin:2px 6px 0;height:44px;border-radius:999px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.12)}
+.ag-knob{position:absolute;top:3px;bottom:3px;left:calc(3px + var(--i) * (100% - 6px) / 3);width:calc((100% - 6px) / 3);border-radius:999px;background:#ffd23f;box-shadow:0 2px 0 #b08a12;transition:left .18s}
+.ag-mode{position:relative;z-index:1;border:none;background:none;color:rgba(255,255,255,.75);font:900 14px system-ui,sans-serif;letter-spacing:.08em;cursor:pointer}
+.ag-mode.ag-on{color:#1a1305}
+.ag-goal{flex:0 0 auto;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:3px;min-width:calc(var(--ag-hud)*1.5);height:calc(var(--ag-hud) - 10px);padding:0 8px;border-radius:12px;background:rgba(255,255,255,.05);line-height:1;text-align:center}
+.ag-goal small{font-size:max(9px,calc(var(--ag-hud)*.15));font-weight:800;letter-spacing:.12em;opacity:.8}
+.ag-goal b{font-size:calc(var(--ag-hud)*.3);font-weight:900}
+.ag-goal i{display:block;height:4px;border-radius:2px;background:rgba(255,255,255,.15);overflow:hidden}
+.ag-goal i span{display:block;height:100%;width:0;background:#37d06e;transition:width .2s}
+.ag-nextbtn{flex:0 0 auto;height:calc(var(--ag-hud) - 16px);padding:0 12px;border-radius:10px;border:2px solid #37d06e;background:rgba(55,208,110,.15);color:#fff;font:900 calc(var(--ag-hud)*.22) system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.ag-nextbtn[hidden]{display:none}
+.ag-imm{color:#ffd23f;font-weight:900}
+.ag-narrow .ag-goal{min-width:0;padding:0 5px}
+.ag-narrow .ag-goal small{display:none}
+.ag-narrow .ag-nextbtn{padding:0 6px}
 .ag-win{font-size:40px;font-weight:900;margin:4px 0 2px}
 .ag-narrow .ag-hud{gap:4px;padding:0 4px}
 .ag-narrow .ag-players{gap:3px}
@@ -428,11 +489,115 @@
     return c;
   }
 
+  // Solid single-color mushroom head (cap + stem + small horns), with tiny eyes that look where it's going.
+  function drawSolidMushroom(g, s, color, lookX, lookY, horns) {
+    const lw = Math.max(1.2, s * 0.07);
+    g.lineJoin = 'round';
+    g.strokeStyle = OUTLINE;
+    g.lineWidth = lw;
+    g.fillStyle = color;
+    if (horns) {
+      for (const side of [-1, 1]) {
+        g.beginPath();
+        g.moveTo(side * s * 0.22, -s * 0.3);
+        g.quadraticCurveTo(side * s * 0.42, -s * 0.5, side * s * 0.38, -s * 0.62);
+        g.quadraticCurveTo(side * s * 0.5, -s * 0.42, side * s * 0.4, -s * 0.22);
+        g.closePath();
+        g.fill(); g.stroke();
+      }
+    }
+    // one silhouette: cap and stem as a single path
+    const capY = -s * 0.02;
+    g.beginPath();
+    g.moveTo(-s * 0.52, capY);
+    g.bezierCurveTo(-s * 0.54, -s * 0.56, s * 0.54, -s * 0.56, s * 0.52, capY);
+    g.quadraticCurveTo(s * 0.4, capY + s * 0.1, s * 0.27, capY + s * 0.06);
+    g.lineTo(s * 0.27, s * 0.36);
+    g.quadraticCurveTo(s * 0.27, s * 0.48, s * 0.14, s * 0.48);
+    g.lineTo(-s * 0.14, s * 0.48);
+    g.quadraticCurveTo(-s * 0.27, s * 0.48, -s * 0.27, s * 0.36);
+    g.lineTo(-s * 0.27, capY + s * 0.06);
+    g.quadraticCurveTo(-s * 0.4, capY + s * 0.1, -s * 0.52, capY);
+    g.closePath();
+    g.fill(); g.stroke();
+    // cap rim line keeps the mushroom shape readable at small sizes
+    g.lineWidth = lw * 0.7;
+    g.beginPath();
+    g.moveTo(-s * 0.27, capY + s * 0.06);
+    g.lineTo(s * 0.27, capY + s * 0.06);
+    g.stroke();
+    // eyes
+    g.fillStyle = OUTLINE;
+    const ex = lookX * s * 0.06, ey = lookY * s * 0.04;
+    for (const side of [-1, 1]) {
+      g.beginPath();
+      g.ellipse(side * s * 0.1 + ex, s * 0.24 + ey, s * 0.05, s * 0.07, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+
+  function solidSprite(pxSize, color, lookX, lookY, horns) {
+    const c = makeCanvas(pxSize * 1.25, pxSize * 1.25);
+    const g = c.getContext('2d');
+    g.translate(c.width / 2, c.height / 2 + pxSize * 0.04);
+    drawSolidMushroom(g, pxSize, color, lookX, lookY, horns);
+    return c;
+  }
+
+  function goldenSprite(pxSize) {
+    const c = makeCanvas(pxSize * 1.25, pxSize * 1.25);
+    const g = c.getContext('2d');
+    g.translate(c.width / 2, c.height / 2 + pxSize * 0.04);
+    drawMushroom(g, pxSize, GOLD, 0, 0.3, false);   // shiny, spotted — clearly not a player's head
+    // sparkle on the cap
+    g.fillStyle = '#ffffff';
+    const sx = pxSize * 0.3, sy = -pxSize * 0.42, r = pxSize * 0.16;
+    g.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4, rr = i % 2 ? r * 0.35 : r;
+      g.lineTo(sx + Math.cos(a) * rr, sy + Math.sin(a) * rr);
+    }
+    g.closePath(); g.fill();
+    return c;
+  }
+
+  function moonSprite(px) {
+    const c = makeCanvas(px, px);
+    const g = c.getContext('2d');
+    const r = px * 0.46, cx = px / 2, cy = px / 2;
+    const grad = g.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
+    grad.addColorStop(0, MOON.light);
+    grad.addColorStop(1, MOON.main);
+    g.fillStyle = grad;
+    g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill();
+    g.fillStyle = 'rgba(170,160,120,0.35)';
+    for (const [dx, dy, rr] of [[-0.3, -0.15, 0.18], [0.25, 0.2, 0.22], [0.1, -0.4, 0.1], [-0.15, 0.35, 0.12], [0.4, -0.1, 0.08]]) {
+      g.beginPath(); g.arc(cx + dx * r, cy + dy * r, rr * r, 0, Math.PI * 2); g.fill();
+    }
+    g.lineWidth = Math.max(1, px * 0.03);
+    g.strokeStyle = 'rgba(80,70,40,0.5)';
+    g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
+    return c;
+  }
+
+  function tileSprite(px) {
+    const c = makeCanvas(px, px);
+    const g = c.getContext('2d');
+    const u = px;
+    g.fillStyle = '#4b4b52';
+    roundRectPath(g, u * 0.02, u * 0.02, u * 0.96, u * 0.96, u * 0.28); g.fill();
+    g.fillStyle = '#7a7882';
+    roundRectPath(g, u * 0.12, u * 0.1, u * 0.76, u * 0.6, u * 0.22); g.fill();
+    g.fillStyle = 'rgba(255,240,210,0.12)';
+    g.beginPath(); g.arc(u * 0.35, u * 0.32, u * 0.1, 0, Math.PI * 2); g.fill();
+    return c;
+  }
+
   // HUD / menu images (size independent of arena), built once.
   const ICONS = {};
   function buildIcons() {
     if (ICONS.red) return;
-    for (const c of COLORS) ICONS[c] = mushroomSprite(128, PAL[c], 0, 0.2, true).toDataURL();
+    for (const c of COLORS) ICONS[c] = solidSprite(104, PAL[c].main, 0, 0.2, true).toDataURL();
   }
 
   // ====================================================================
@@ -453,8 +618,10 @@
     root.innerHTML = `
       <div class="ag-hud">
         <div class="ag-players"></div>
+        <div class="ag-goal" aria-label="Phase goal"><small>COLLECT</small><b>0/10</b><i><span></span></i></div>
+        <button class="ag-nextbtn" tabindex="-1" hidden>PHASE 2 ▸</button>
         <button class="ag-iconbtn ag-pausebtn" tabindex="-1" aria-label="Pause">II</button>
-        <div class="ag-round" aria-label="Round"><small>ROUND</small><b>1</b></div>
+        <div class="ag-round" aria-label="Phase"><small>PHASE</small><b>1</b></div>
       </div>
       <div class="ag-stage"><canvas class="ag-canvas"></canvas><div class="ag-toast"></div></div>
       <div class="ag-touch">
@@ -477,6 +644,9 @@
     const dpadArrows = [$('.ag-u'), $('.ag-r'), $('.ag-d'), $('.ag-l')];
     const fireBtn = $('.ag-fire');
     const pauseBtn = $('.ag-pausebtn');
+    const goalEl = $('.ag-goal b');
+    const goalBar = $('.ag-goal i span');
+    const nextBtn = $('.ag-nextbtn');
 
     // ------------------------------------------------------------------
     // STATE
@@ -486,8 +656,9 @@
     let startRound = 1;            // value of the round picker (ready & game-over screens)
     let screen = null;             // which overlay is visible
     let selectedColor = null;
-    let roundNumber = 1;
-    let settings = roundSettings(1);
+    let roundNumber = 1;           // = current PHASE
+    let mode = BALANCE.defaultMode; // difficulty slider: easy | medium | hard
+    let settings = roundSettings(1, mode);
     let tickMs = settings.tickMs;
     let bombTimer = 0;
     let countdownMs = 0;
@@ -495,8 +666,17 @@
     let tickAcc = 0;
     let simTime = 0;
     let sporeTimer = 0;
-    let powerAvailable = true;
+    let powerAvailable = true;     // full moon at the center
     let powerTimer = 0;
+    let phaseUnits = 0;            // own-color units the player collected this phase
+    let phaseTime = 0;             // ms spent in the current phase
+    let phase1MenuShown = false;
+    let phaseBannerMs = 0;
+    let ringPending = false;       // ring is switching on: cells rise as they become free
+    const golden = { active: false, x: 0, y: 0, age: 0 };
+    let goldenTimer = 0;
+    // Active obstacle cells (the center ring once it's up). Shadows the module-level mask on purpose.
+    const OBSTACLE = new Uint8Array(N);
     let endTimer = -1;
     let winner = null;
     let humanOutShown = false;
@@ -513,7 +693,7 @@
       idx, color, pal: PAL[color], spawn: SPAWNS[color],
       isHuman: false, lives: START_LIVES, state: 'alive',
       body: [], from: [], dir: SPAWNS[color].dir, queue: [],
-      respawnMs: 0, invMs: 0, shotCd: 0, flashMs: 0,
+      respawnMs: 0, invMs: 0, immuneMs: 0, foldTicks: 0, shotCd: 0, flashMs: 0,
       recent: new Int32Array(14).fill(-1), recentPos: 0,
       px: new Float32Array(N), py: new Float32Array(N),
       hud: null
@@ -577,19 +757,26 @@
     function updateHud() {
       for (const s of snakes) {
         const len = s.state === 'alive' ? s.body.length : 0;
-        const key = `${s.lives}|${len}|${s.isHuman}|${s.state}`;
+        const imm = s.immuneMs > 0 ? Math.ceil(s.immuneMs / 1000) : 0;
+        const key = `${s.lives}|${len}|${s.isHuman}|${s.state}|${imm}`;
         if (key === s.hud.key) continue;
         s.hud.key = key;
         let h = '';
         for (let i = 0; i < Math.max(START_LIVES, s.lives); i++) h += `<i class="${i < s.lives ? '' : 'ag-empty'}">♥</i>`;
         s.hud.hearts.innerHTML = h;
-        s.hud.len.textContent = s.state === 'out' ? 'OUT' : (s.state === 'respawn' ? '…' : (root.classList.contains('ag-narrow') ? `×${len}` : `Length ${len}`));
+        const lenText = s.state === 'out' ? 'OUT' : (s.state === 'respawn' ? '…' : (root.classList.contains('ag-narrow') ? `×${len}` : `Length ${len}`));
+        s.hud.len.innerHTML = imm ? `<span class="ag-imm">★${imm}</span> ${lenText}` : lenText;
         s.hud.chip.classList.toggle('ag-you', s.isHuman);
         s.hud.chip.classList.toggle('ag-dead', s.state === 'out');
         s.hud.tag.textContent = s.isHuman ? 'YOU' : '';
       }
       const r = String(roundNumber);
       if (roundEl.textContent !== r) roundEl.textContent = r;
+      const goalText = `${Math.min(phaseUnits, settings.goal)}/${settings.goal}`;
+      if (goalEl.textContent !== goalText) goalEl.textContent = goalText;
+      goalBar.style.width = Math.min(100, (phaseUnits / settings.goal) * 100) + '%';
+      const showNext = canAdvanceManually();
+      if (nextBtn.hidden === showNext) nextBtn.hidden = !showNext;
       const human = humanSnake();
       fireBtn.classList.toggle('ag-empty', !!human && (human.state !== 'alive' || human.body.length < 2));
     }
@@ -618,25 +805,38 @@
         : 'Arrow keys / WASD to steer · Space to fire · Z to pause';
     }
 
-    // ---- starting-round picker ----
+    // ---- starting-phase picker + difficulty slider ----
     function roundInfo(r) {
-      const rs = roundSettings(r);
+      const rs = roundSettings(r, mode);
       const parts = [];
-      parts.push(rs.bombs.enabled ? `Boredom: up to ${rs.bombs.maxActive} at once` : 'No Boredom');
-      parts.push(`Opponents: ${DIFFICULTY[rs.aiLevel].name}`);
-      const pct = Math.round((ROUND_TUNING.baseTickMs / rs.tickMs - 1) * 100);
+      if (r === 1) parts.push(`Growth: collect ${rs.goal}`);
+      else if (!rs.bombs.enabled) parts.push('Competition · no Boredom');
+      else parts.push(`Boredom: up to ${rs.bombs.maxActive} at once`);
+      parts.push(`Rivals: ${rs.ai.name}`);
+      const pct = Math.round((BALANCE.baseTickMs / rs.tickMs - 1) * 100);
       parts.push(pct > 0 ? `Speed +${pct}%` : 'Normal speed');
       return parts.join(' · ');
     }
     function roundPickerHTML() {
-      return `<div class="ag-roundsel"><div class="ag-rs-label">SELECT STARTING ROUND</div>
-        <div class="ag-rs-row"><button class="ag-rs-btn" tabindex="-1" data-step="-1" aria-label="Lower starting round"${startRound <= 1 ? ' disabled' : ''}>−</button>
-        <div class="ag-rs-val">ROUND<b>${startRound}</b></div>
-        <button class="ag-rs-btn" tabindex="-1" data-step="1" aria-label="Higher starting round">+</button></div>
+      return `<div class="ag-roundsel"><div class="ag-rs-label">SELECT STARTING PHASE</div>
+        <div class="ag-rs-row"><button class="ag-rs-btn" tabindex="-1" data-step="-1" aria-label="Lower starting phase"${startRound <= 1 ? ' disabled' : ''}>−</button>
+        <div class="ag-rs-val">PHASE<b>${startRound}</b></div>
+        <button class="ag-rs-btn" tabindex="-1" data-step="1" aria-label="Higher starting phase">+</button></div>
         <div class="ag-rs-info">${roundInfo(startRound)}</div></div>`;
     }
+    function modeSliderHTML() {
+      const keys = Object.keys(BALANCE.modes);
+      const i = keys.indexOf(mode);
+      return `<div class="ag-roundsel ag-modesel"><div class="ag-rs-label">DIFFICULTY</div>
+        <div class="ag-slider" style="--i:${i}"><div class="ag-knob"></div>${keys.map((k) => `<button class="ag-mode${k === mode ? ' ag-on' : ''}" tabindex="-1" data-act="mode" data-mode="${k}">${BALANCE.modes[k].label.toUpperCase()}</button>`).join('')}</div></div>`;
+    }
+    function setMode(k) {
+      if (!BALANCE.modes[k] || k === mode) return;
+      mode = k;
+      if (screen) showScreen(screen);
+    }
     function pickerVisible() {
-      return screen === 'ready' || screen === 'out' || (screen === 'over' && !humanWon());
+      return screen === 'ready' || screen === 'out' || screen === 'over';
     }
     function setStartRound(r) {
       startRound = Math.max(1, Math.floor(r) || 1);
@@ -675,44 +875,42 @@
       if (name === 'ready') {
         const p = PAL[selectedColor];
         return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}"><div class="ag-h" style="color:${p.main}">You are ${p.name}</div>
+          ${modeSliderHTML()}
           ${roundPickerHTML()}
           <div class="ag-btns" style="margin-bottom:16px"><button class="ag-btn" tabindex="-1" data-act="start">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>
           <ul class="ag-rules">
-            <li><span class="ag-dot" style="background:${p.main}"></span><span><b>Eat ${p.name.toLowerCase()} spores</b> to grow. Other colors shrink you.</span></li>
-            <li><span class="ag-dot" style="background:#ff7b5c"></span><span><b>Firing costs 1 segment</b> and blasts ${SHOT_DAMAGE} off whoever it hits.</span></li>
-            <li><span class="ag-dot" style="background:#fff"></span><span><b>Bump a shorter rival</b> to take one of their lives — you lose length equal to theirs.</span></li>
-            <li><span class="ag-dot" style="background:${GOLD.main}"></span><span><b>Golden mushroom</b> in the center ring: +${POWER_GROWTH}. Enter through the four gaps.</span></li>
-            <li><span class="ag-dot" style="background:#b07cff"></span><span>Sides wrap around. Top &amp; bottom walls hurt, except the glowing purple gates.</span></li>
-            <li><span class="ag-dot" style="background:#9aa3b5"></span><span>From Round 2, <b>Boredom</b> storms appear. Get out of the circle before the countdown hits zero.</span></li>
+            <li><span class="ag-dot" style="background:${p.main}"></span><span><b>Phase 1 – Growth:</b> eat ${p.name.toLowerCase()} spores. Other colors shrink you. Collect ${BALANCE.phase1Goal} to finish the phase.</span></li>
+            <li><span class="ag-dot" style="background:#7a7882"></span><span><b>Phase 2 – Competition:</b> the stone ring rises around the center. <b>Phase 3+ – Boredom:</b> get out of storm circles before they detonate.</span></li>
+            <li><span class="ag-dot" style="background:#fdf6d8"></span><span><b>Full moon</b> in the center: +${BALANCE.moon.growth} length.</span></li>
+            <li><span class="ag-dot" style="background:${GOLD.main}"></span><span><b>Golden mushroom</b> (appears anywhere): ${Math.round(BALANCE.golden.immunityMs / 1000)}s of immunity — rivals and Boredom can't hurt you, and you win every bump.</span></li>
+            <li><span class="ag-dot" style="background:#ff7b5c"></span><span><b>Firing costs 1 segment</b> and blasts ${SHOT_DAMAGE} off whoever it hits. <b>Bump a shorter rival</b> to take one of their lives.</span></li>
+            <li><span class="ag-dot" style="background:#b07cff"></span><span>You can <b>turn around</b> at any time. Sides wrap. Top &amp; bottom walls hurt, except the purple gates.</span></li>
           </ul>
           <div class="ag-keys" style="margin-bottom:0">${controlsText()}</div>`;
       }
       if (name === 'pause') {
-        return `<div class="ag-h" style="font-size:34px;letter-spacing:.12em">PAUSED</div><div class="ag-sub">Round ${roundNumber}</div><div class="ag-keys">${controlsText()}</div>
-          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="resume">RESUME</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="quit">Quit match</button></div>`;
+        return `<div class="ag-h" style="font-size:34px;letter-spacing:.12em">PAUSED</div><div class="ag-sub">Phase ${roundNumber} · ${BALANCE.modes[mode].label}</div><div class="ag-keys">${controlsText()}</div>
+          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="resume">RESUME</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="quit">Quit game</button></div>`;
+      }
+      if (name === 'phase1') {
+        return `<div class="ag-h" style="font-size:30px;letter-spacing:.06em">PHASE 1 COMPLETE</div>
+          <div class="ag-sub">You collected ${phaseUnits}. Your length carries into the next phase.</div>
+          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="enter2">ENTER PHASE 2</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="continue">Continue playing</button></div>
+          <div class="ag-keys" style="margin:14px 0 0">If you keep growing, use the <b>PHASE 2 ▸</b> button at the top${touchMode ? '' : ' (or press N)'} whenever you're ready.</div>`;
       }
       if (name === 'out') {
-        return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}" style="filter:grayscale(.8);opacity:.7"><div class="ag-h">Game over</div><div class="ag-sub">You ran out of lives in Round ${roundNumber}.</div>
+        return `<img class="ag-hero" alt="" src="${ICONS[selectedColor]}" style="filter:grayscale(.8);opacity:.7"><div class="ag-h">Game over</div><div class="ag-sub">You ran out of lives in Phase ${roundNumber}.</div>
+          ${modeSliderHTML()}
           ${roundPickerHTML()}
           <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="watch">Watch</button></div>`;
       }
       if (name === 'over') {
         const w = winner;
-        const title = !w ? 'Draw!' : (w.isHuman ? 'You win!' : `${w.pal.name} wins`);
+        const title = !w ? 'Draw!' : `${w.pal.name} wins`;
         const color = w ? w.pal.main : '#fff';
-        if (humanWon()) {
-          const nxt = roundSettings(roundNumber + 1);
-          const notes = [];
-          if (nxt.bombs.enabled && !settings.bombs.enabled) notes.push('Boredom arrives');
-          else if (nxt.bombs.enabled) notes.push('more Boredom');
-          if (nxt.aiLevel > settings.aiLevel) notes.push('tougher opponents');
-          if (nxt.tickMs < settings.tickMs) notes.push('faster');
-          return `${w ? `<img class="ag-hero" alt="" src="${ICONS[w.color]}">` : ''}<div class="ag-win" style="color:${color}">Round ${roundNumber} cleared!</div>
-          <div class="ag-sub">Next: Round ${roundNumber + 1}${notes.length ? ' — ' + notes.join(', ') : ''}</div>
-          <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="next">NEXT ROUND</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Quit run</button></div>`;
-        }
         return `${w ? `<img class="ag-hero" alt="" src="${ICONS[w.color]}">` : ''}<div class="ag-win" style="color:${color}">${title}</div>
-          <div class="ag-sub">Game over in Round ${roundNumber}.</div>
+          <div class="ag-sub">Game over in Phase ${roundNumber}.</div>
+          ${modeSliderHTML()}
           ${roundPickerHTML()}
           <div class="ag-btns"><button class="ag-btn" tabindex="-1" data-act="newgame">PLAY</button><button class="ag-btn ag-ghost" tabindex="-1" data-act="select">Change color</button></div>`;
       }
@@ -722,7 +920,7 @@
     function onOverlayClick(e) {
       const btn = e.target.closest('[data-act]');
       if (!btn) return;
-      action(btn.dataset.act, btn.dataset.color);
+      action(btn.dataset.act, btn.dataset.color, btn.dataset.mode);
     }
 
     function action(act, color) {
@@ -730,9 +928,12 @@
       if (act === 'start') { startRun(startRound); return; }
       if (act === 'select' || act === 'quit') { newRun(); state = 'select'; resetMatchVisuals(); showScreen('select'); return; }
       if (act === 'resume') { resume(); return; }
-      if (act === 'next') { roundNumber++; startMatch(); return; }
       if (act === 'newgame' || act === 'again') { startRun(startRound); return; }
       if (act === 'watch') { watching = true; showScreen(null); return; }
+      if (act === 'mode') { setMode(arguments[2]); return; }
+      if (act === 'enter2') { resume(); advancePhase(); return; }
+      if (act === 'continue') { resume(); toast(`Keep growing! Press PHASE 2 ▸ when you're ready.`, '#9eefb7'); updateHud(); return; }
+      if (act === 'advance') { if (canAdvanceManually()) advancePhase(); return; }
     }
 
     function chooseColor(color) {
@@ -748,7 +949,7 @@
     }
 
     function difficulty() {
-      return DIFFICULTY[settings.aiLevel];
+      return settings.ai;
     }
 
     // Reset everything round-related back to Round 1 (no match started).
@@ -766,13 +967,60 @@
     }
 
     function applyRound() {
-      settings = roundSettings(roundNumber);
+      settings = roundSettings(roundNumber, mode);
       tickMs = settings.tickMs;
     }
 
-    function humanWon() {
+    function canAdvanceManually() {
+      return state === 'playing' && roundNumber === 1 && phase1MenuShown && !!humanSnake() && humanSnake().state !== 'out';
+    }
+
+    // Move to the next phase inside the same game: length, lives and the arena carry over.
+    function advancePhase() {
+      const prevRing = settings.ring, prevBombs = settings.bombs.enabled;
+      roundNumber++;
+      applyRound();
+      phaseUnits = 0;
+      phaseTime = 0;
+      phaseBannerMs = 2200;
+      if (settings.ring && !prevRing) ringPending = true;
+      if (settings.bombs.enabled && !prevBombs) bombTimer = BALANCE.bomb.firstDelayMs;
       const h = humanSnake();
-      return !!(h && winner === h);
+      if (h && BALANCE.lifeBonusEveryPhases > 0 && (roundNumber - 1) % BALANCE.lifeBonusEveryPhases === 0 && h.lives > 0 && h.lives < BALANCE.maxLives) {
+        h.lives++;
+        toast(`Phase ${roundNumber}! Bonus life`, '#ff9d92');
+      } else if (settings.bombs.enabled && !prevBombs) toast(`Phase ${roundNumber} — Boredom is coming!`, '#c9d0e0');
+      else if (settings.ring && !prevRing) toast(`Phase ${roundNumber} — Competition! The ring rises.`, '#ffd23f');
+      else toast(`Phase ${roundNumber}`, '#ffd23f');
+      if (BALANCE.reviveRivalsEachPhase) {
+        for (const s of snakes) {
+          if (s.isHuman || s.state !== 'out') continue;
+          s.lives = START_LIVES;
+          s.state = 'respawn';
+          s.respawnMs = RESPAWN_DELAY_MS;
+        }
+      }
+      updateHud();
+    }
+
+    // Raise the ring cell by cell as each one becomes free (never on top of a snake, spore or the moon).
+    function updateRing() {
+      if (!ringPending) return;
+      let remaining = 0;
+      for (let i = 0; i < N; i++) {
+        if (!RING_MASK[i] || OBSTACLE[i]) continue;
+        if (occOwner[i] >= 0) { remaining++; continue; }
+        OBSTACLE[i] = 1;
+        for (const sp of spores) if (sp.active && sp.y * COLS + sp.x === i) sp.active = false;
+        if (golden.active && golden.y * COLS + golden.x === i) golden.active = false;
+        puff(ix(i), iy(i), '#9a978f', 2);
+      }
+      if (!remaining) ringPending = false;
+    }
+
+    function setRingImmediate(on) {
+      for (let i = 0; i < N; i++) OBSTACLE[i] = on ? RING_MASK[i] : 0;
+      ringPending = false;
     }
 
     // ------------------------------------------------------------------
@@ -792,6 +1040,9 @@
       clearBombs();
       powerAvailable = true;
       powerTimer = 0;
+      golden.active = false;
+      for (const s of snakes) { s.immuneMs = 0; s.foldTicks = 0; }
+      setRingImmediate(settings.ring);
       winner = null;
       endTimer = -1;
       rebuildOcc();
@@ -801,7 +1052,12 @@
       if (!selectedColor) { showScreen('select'); return; }
       applyRound();
       resetMatchVisuals();
-      bombTimer = ROUND_TUNING.bomb.firstDelayMs;
+      bombTimer = BALANCE.bomb.firstDelayMs;
+      goldenTimer = BALANCE.golden.firstDelayMs;
+      phaseUnits = 0;
+      phaseTime = 0;
+      phaseBannerMs = 0;
+      phase1MenuShown = false;
       for (let i = 0; i < SPORE_START; i++) spawnSpore();
       tickAcc = 0;
       simTime = 0;
@@ -816,8 +1072,8 @@
       state = 'countdown';
       showScreen(null);
       updateHud();
-      if (settings.bombs.enabled && roundNumber === ROUND_TUNING.bomb.startRound) toast('Round ' + roundNumber + ' — watch out for Boredom!', '#c9d0e0');
-      else if (roundNumber > 1) toast('Round ' + roundNumber, '#ffd23f');
+      if (roundNumber === 1) toast(`Phase 1 — Growth: collect ${settings.goal} ${PAL[selectedColor].name.toLowerCase()} spores`, PAL[selectedColor].main);
+      else toast(`Phase ${roundNumber} · ${BALANCE.modes[mode].label}`, '#ffd23f');
       root.focus({ preventScroll: true });
       engaged = true;
     }
@@ -848,6 +1104,8 @@
       }
       syncFrom(s);
       s.dir = sp.dir;
+      s.lastDir = sp.dir;
+      s.foldTicks = 0;
       s.queue.length = 0;
       s.state = s.lives > 0 ? 'alive' : 'out';
       if (s.state === 'out') s.body.length = 0;
@@ -873,6 +1131,8 @@
       if (s.state !== 'alive') return false;
       deathStats[cause] = (deathStats[cause] || 0) + 1;
       s.lives = Math.max(0, s.lives - 1);
+      s.immuneMs = 0;
+      s.foldTicks = 0;
       // Burst along the body
       for (let i = 0; i < s.body.length; i += 1) {
         const seg = s.body[i];
@@ -935,8 +1195,14 @@
       if (state !== 'playing') return;
 
       simTime += dt;
+      phaseTime += dt;
+      if (phaseBannerMs > 0) phaseBannerMs -= dt;
       for (const s of snakes) {
         if (s.invMs > 0) s.invMs -= dt;
+        if (s.immuneMs > 0) {
+          s.immuneMs -= dt;
+          if (s.immuneMs <= 0) { s.immuneMs = 0; if (s.isHuman) toast('Immunity wore off', GOLD.main); }
+        }
         if (s.shotCd > 0) s.shotCd -= dt;
         if (s.flashMs > 0) s.flashMs -= dt;
         if (s.state === 'respawn') {
@@ -958,14 +1224,23 @@
         if (sp.age >= SPORE_LIFE_MS) { sp.active = false; puff(sp.x, sp.y, PAL[sp.color].main, 4); }
       }
 
-      // central power-up respawn
+      // full moon respawn (center)
       if (!powerAvailable) {
         powerTimer -= dt;
         if (powerTimer <= 0) {
           powerAvailable = true;
-          ring(CX, CY, GOLD.main, 0.2, 3, 600, 0.2);
-          toast('The golden mushroom is back!', GOLD.main);
+          ring(CX, CY, MOON.light, 0.2, 3, 600, 0.2);
+          toast('The full moon is back!', MOON.light);
         }
+      }
+
+      // golden mushroom (immunity) — appears at random valid spots, then fades away
+      if (golden.active) {
+        golden.age += dt;
+        if (golden.age >= BALANCE.golden.lifetimeMs) { golden.active = false; puff(golden.x, golden.y, GOLD.main, 6); }
+      } else {
+        goldenTimer -= dt;
+        if (goldenTimer <= 0) goldenTimer = spawnGolden() ? settings.goldenIntervalMs : 800;
       }
 
       updateShots(dt);
@@ -983,6 +1258,7 @@
 
     function gameTick() {
       rebuildOcc();
+      updateRing();
       buildShotDanger();
 
       // 1) decide directions
@@ -1019,6 +1295,7 @@
           sp.active = false;
           if (sp.color === s.color) {
             grow(s, 1);
+            if (s.isHuman) addUnits(1);
             sparkle(h.x, h.y, s.pal.light, 8);
             floatText(h.x, h.y - 0.6, '+1', s.pal.light);
           } else {
@@ -1029,12 +1306,20 @@
         }
         if (powerAvailable && h.x === CX && h.y === CY) {
           powerAvailable = false;
-          powerTimer = POWER_RESPAWN_MS;
-          grow(s, POWER_GROWTH);
-          sparkle(CX, CY, GOLD.main, 26);
-          ring(CX, CY, GOLD.main, 0.3, 3.5, 550, 0.3);
-          floatText(CX, CY - 0.8, `+${POWER_GROWTH}`, GOLD.light);
-          toast(s.isHuman ? `Golden mushroom! +${POWER_GROWTH}` : `${s.pal.name} grabbed the golden mushroom`, s.isHuman ? GOLD.main : s.pal.main);
+          powerTimer = BALANCE.moon.respawnMs;
+          grow(s, BALANCE.moon.growth);
+          sparkle(CX, CY, MOON.light, 26);
+          ring(CX, CY, MOON.light, 0.3, 3.5, 550, 0.3);
+          floatText(CX, CY - 0.8, `+${BALANCE.moon.growth}`, MOON.light);
+          toast(s.isHuman ? `Full moon! +${BALANCE.moon.growth}` : `${s.pal.name} absorbed the full moon`, s.isHuman ? MOON.light : s.pal.main);
+          if (s.isHuman) addUnits(BALANCE.moon.growth);
+        }
+        if (golden.active && h.x === golden.x && h.y === golden.y) {
+          golden.active = false;
+          s.immuneMs = BALANCE.golden.immunityMs;
+          sparkle(h.x, h.y, GOLD.light, 24);
+          ring(h.x, h.y, GOLD.main, 0.3, 3, 500, 0.3);
+          toast(s.isHuman ? `IMMUNE for ${Math.round(BALANCE.golden.immunityMs / 1000)}s — go get them!` : `${s.pal.name} is immune! Stay away`, s.isHuman ? GOLD.main : s.pal.main);
         }
       }
 
@@ -1060,8 +1345,18 @@
     function resolveCombat(A, B) {
       const la = A.body.length, lb = B.body.length;
       const hit = A.body[0];
+      const ai = A.immuneMs > 0, bi = B.immuneMs > 0;
+      if (ai && bi) return;                       // two immune snakes just pass through each other
       burst(hit.x, hit.y, '#ffffff', 14, 6);
       ring(hit.x, hit.y, '#ffffff', 0.2, 2.2, 320, 0.18);
+      if (ai || bi) {                             // immunity wins every bump, at no cost
+        const W = ai ? A : B, L = ai ? B : A;
+        loseLife(L, W, `${W.pal.name} was immune`);
+        sparkle(hit.x, hit.y, GOLD.light, 12);
+        if (W.isHuman) toast(`Immune smash! ${L.pal.name} loses a life`, GOLD.main);
+        else if (L.isHuman) toast(`${W.pal.name} was immune`, W.pal.main);
+        return;
+      }
       if (la === lb) {
         loseLife(A, B, 'tie collision');
         loseLife(B, A, 'tie collision');
@@ -1080,6 +1375,27 @@
       else if (L.isHuman) toast(`${W.pal.name} was longer (${wLen} vs ${lLen})`, W.pal.main);
     }
 
+    function addUnits(n) {
+      phaseUnits += n;
+      if (phaseUnits >= settings.goal) completePhase();
+    }
+
+    function completePhase() {
+      if (state !== 'playing') return;
+      const h = humanSnake();
+      if (!h || h.lives <= 0) return;
+      if (roundNumber === 1) {
+        if (phase1MenuShown) return;          // already offered; player chose to keep growing
+        phase1MenuShown = true;
+        if (autopilot) { advancePhase(); return; }
+        pausedFrom = 'playing';
+        state = 'paused';                      // full pause while the menu is open
+        showScreen('phase1');
+        return;
+      }
+      advancePhase();
+    }
+
     function checkEnd(dt) {
       if (endTimer >= 0) {
         endTimer -= dt;
@@ -1088,6 +1404,13 @@
       }
       let alive = 0, last = null;
       for (const s of snakes) if (s.lives > 0) { alive++; last = s; }
+      // The player is the last one standing: that completes the phase (rivals return for the next one).
+      if (alive === 1 && last.isHuman && state === 'playing') {
+        if (roundNumber === 1 && phase1MenuShown) {
+          for (const s of snakes) if (!s.isHuman && s.state === 'out') { s.lives = START_LIVES; s.state = 'respawn'; s.respawnMs = RESPAWN_DELAY_MS; }
+        } else completePhase();
+        return;
+      }
       if (alive <= 1) {
         winner = last;
         endTimer = 1100;
@@ -1105,7 +1428,7 @@
     function finishMatch() {
       state = 'over';
       const h = humanSnake();
-      if (!h || winner !== h) clearBombs(); // run over
+      clearBombs(); // run over
       if (winner) {
         const w = winner;
         for (let i = 0; i < 4; i++) sparkle(w.body.length ? w.body[0].x : CX, w.body.length ? w.body[0].y : CY, w.pal.main, 10);
@@ -1122,14 +1445,14 @@
       const h = humanSnake();
       if (!h || (state !== 'playing' && state !== 'countdown')) return;
       const last = h.queue.length ? h.queue[h.queue.length - 1] : h.dir;
-      if (d === last || d === OPP[last]) return;
+      if (d === last) return;                 // 180° turns are allowed (the player can reverse)
       if (h.queue.length < 3) h.queue.push(d);
     }
 
     function consumeHumanInput(s) {
       while (s.queue.length) {
         const d = s.queue.shift();
-        if (d !== s.dir && d !== OPP[s.dir]) { s.dir = d; break; }
+        if (d !== s.dir) { s.dir = d; break; }
       }
     }
 
@@ -1164,6 +1487,11 @@
         n = stepIdx(h.x, h.y, d);
       }
 
+      // Reversing: the head walks back along its own body and the body folds behind it
+      // (a zero-width hairpin) until it has straightened out. No segments are added, lost or moved
+      // out of order, and self-collision is ignored while folded.
+      if (s.body.length > 1 && s.body[1].x === ix(n) && s.body[1].y === iy(n)) s.foldTicks = s.body.length;
+
       // record previous positions for interpolation
       syncFrom(s);
       const t = s.body.pop();
@@ -1171,6 +1499,8 @@
       t.x = ix(n);
       t.y = iy(n);
       s.body.unshift(t);
+      s.lastDir = d;
+      if (s.foldTicks > 0) { s.foldTicks--; return; }
 
       for (let i = 1; i < s.body.length; i++) {
         if (s.body[i].x === t.x && s.body[i].y === t.y) {
@@ -1192,6 +1522,8 @@
       let nd = OPP[s.dir];
       for (let k = 0; k < 4; k++) if (DX[k] === dx && DY[k] === dy) nd = k;
       s.dir = nd;
+      s.lastDir = nd;
+      s.foldTicks = 0;
       syncFrom(s);
     }
 
@@ -1291,6 +1623,7 @@
       const t = snakes[owner];
       if (t === sh.owner || t.state !== 'alive' || t.invMs > 0) return false;
       if (!headInBody({ x: sh.x, y: sh.y }, t.body)) return false;
+      if (t.immuneMs > 0) { explodeShot(sh, sh.x, sh.y, false); sparkle(sh.x, sh.y, GOLD.light, 6); return true; } // bounces off
       explodeShot(sh, sh.x, sh.y, true);
       t.flashMs = 220;
       if (t.body.length <= 1) {
@@ -1371,7 +1704,7 @@
       let slot = null;
       for (const b of bombs) if (!b.active) { slot = b; break; }
       if (!slot) return false;
-      const r = fr || Math.min(BOMB_MAX_RADIUS, cfg.radius * (1 - Math.random() * ROUND_TUNING.bomb.radiusJitter));
+      const r = fr || Math.min(BOMB_MAX_RADIUS, cfg.radius * (1 - Math.random() * BALANCE.bomb.radiusJitter));
       for (let tries = 0; tries < 50; tries++) {
         const x = fx !== undefined ? fx : r - 0.5 + Math.random() * (COLS - 2 * r);
         const y = fy !== undefined ? fy : r - 0.5 + Math.random() * (ROWS - 2 * r);
@@ -1397,13 +1730,32 @@
       return false;
     }
 
+    // Golden mushroom: random valid cell (not in the ring, a bomb, a body, the moon, or right next to a head)
+    function spawnGolden() {
+      for (let tries = 0; tries < 80; tries++) {
+        const x = (Math.random() * COLS) | 0;
+        const y = 1 + ((Math.random() * (ROWS - 2)) | 0);
+        const i = y * COLS + x;
+        if (OBSTACLE[i] || (settings.ring && RING_MASK[i]) || i === CENTER_IDX || occOwner[i] >= 0) continue;
+        let bad = false;
+        for (const b of bombs) if (b.active && Math.hypot(x - b.x, y - b.y) <= b.r + 1.5) { bad = true; break; }
+        for (const sp of spores) if (!bad && sp.active && sp.x === x && sp.y === y) bad = true;
+        for (const s of snakes) if (!bad && s.state === 'alive' && s.body.length && wrapDist(x, y, s.body[0].x, s.body[0].y) < 4) bad = true;
+        if (bad) continue;
+        golden.active = true; golden.x = x; golden.y = y; golden.age = 0;
+        ring(x, y, GOLD.main, 0.2, 2, 500, 0.2);
+        return true;
+      }
+      return false;
+    }
+
     function insideBomb(b, x, y) {
       return Math.hypot(x - b.x, y - b.y) <= b.r;
     }
 
     function detonateBomb(b) {
       b.timer = 0;
-      b.blastMs = ROUND_TUNING.bomb.detonationMs;
+      b.blastMs = BALANCE.bomb.detonationMs;
       ring(b.x, b.y, '#ffd9a0', b.r * 0.3, b.r * 1.15, 520, 0.35);
       ring(b.x, b.y, '#ffffff', 0.2, b.r * 0.8, 360, 0.25);
       const count = Math.round(10 + b.r * 6);
@@ -1415,6 +1767,7 @@
       if (h && h.state === 'alive' && h.body.length && Math.hypot(h.body[0].x - b.x, h.body[0].y - b.y) < b.r + 4) shakeMs = 380;
       for (const s of snakes) {
         if (s.state !== 'alive' || !s.body.length) continue;
+        if (s.immuneMs > 0 || s.invMs > 0) continue;   // temporary immunity / spawn shield protects completely
         if (insideBomb(b, s.body[0].x, s.body[0].y)) {
           loseLife(s, null, 'caught in Boredom');
           if (!s.isHuman) toast(`${s.pal.name} was caught in Boredom`, s.pal.main);
@@ -1437,10 +1790,14 @@
     }
 
     // Penalty for an AI stepping onto (x,y): 0 when safe, larger the deeper and the closer to detonation.
-    function bombPenalty(x, y) {
+    function bombHarmlessFor(s, b) {
+      return Math.max(s.immuneMs, s.invMs) > b.timer + 300;
+    }
+
+    function bombPenalty(x, y, ai) {
       let pen = 0;
       for (const b of bombs) {
-        if (!b.active || b.timer <= 0) continue;
+        if (!b.active || b.timer <= 0 || (ai && bombHarmlessFor(ai, b))) continue;
         const d = Math.hypot(x - b.x, y - b.y);
         if (d > b.r + 0.6) continue;
         const depth = b.r + 0.6 - d;                    // cells from the edge
@@ -1503,7 +1860,7 @@
       for (let i = 0; i < N; i++) blocked[i] = OBSTACLE[i] || (occOwner[i] >= 0 ? 1 : 0);
       // Boredom zones are treated as walls for path planning (unless we're already inside one — then we need a way out)
       for (const b of bombs) {
-        if (!b.active || b.timer <= 0 || insideBomb(b, h.x, h.y)) continue;
+        if (!b.active || b.timer <= 0 || insideBomb(b, h.x, h.y) || bombHarmlessFor(ai, b)) continue;
         const x0 = Math.max(0, Math.floor(b.x - b.r)), x1 = Math.min(COLS - 1, Math.ceil(b.x + b.r));
         const y0 = Math.max(0, Math.floor(b.y - b.r)), y1 = Math.min(ROWS - 1, Math.ceil(b.y + b.r));
         for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (insideBomb(b, x, y)) blocked[y * COLS + x] = 1;
@@ -1545,19 +1902,28 @@
         const u = 100 - bfsDist[i] * 3;
         if (u > goalU) { goalU = u; goal = i; }
       }
+      if (golden.active) {
+        const gi = golden.y * COLS + golden.x;
+        // early on rivals only grab it when it's right in front of them; later they race for it
+        if (reach(gi) && bfsDist[gi] <= diff.goldenRange && bfsDist[gi] * tickMs < BALANCE.golden.lifetimeMs - golden.age) {
+          const u = 145 - bfsDist[gi] * 2.5;
+          if (u > goalU) { goalU = u; goal = gi; }
+        }
+      }
       if (powerAvailable && reach(CENTER_IDX)) {
         const u = 125 - bfsDist[CENTER_IDX] * 2.4;
         if (u > goalU) { goalU = u; goal = CENTER_IDX; }
       }
       // Aggression ramps up the longer a match lasts, so stalemates resolve.
-      const ramp = Math.floor(simTime / 25000);
+      const ramp = Math.min(BALANCE.aiRampMax, Math.floor(phaseTime / BALANCE.aiRampEveryMs));
+      const immune = ai.immuneMs > 0;
       const huntAdv = Math.max(1, diff.huntAdv - ramp);
       const huntMin = Math.max(4, diff.huntMin - ramp);
       let huntTarget = null;
-      if (len >= huntMin) {
+      if (len >= huntMin || immune) {
         for (const e of snakes) {
-          if (e === ai || e.state !== 'alive' || !e.body.length || e.invMs > 0) continue;
-          if (len < e.body.length + huntAdv) continue;
+          if (e === ai || e.state !== 'alive' || !e.body.length || e.invMs > 0 || e.immuneMs > 0) continue;
+          if (!immune && len < e.body.length + huntAdv) continue;
           // Ramming any part of a shorter rival takes a life: aim for the closest reachable cell next to its body.
           let bestCell = -1, bestD = 1e9;
           for (let k = 0; k < e.body.length; k++) {
@@ -1596,6 +1962,8 @@
           } else if (o >= 0) {
             const e = snakes[o];
             if (e.invMs > 0 || ai.invMs > 0) sc -= 60;
+            else if (immune && e.immuneMs <= 0) sc += (!e.isHuman || e === huntTarget) ? 900 : -100;
+            else if (e.immuneMs > 0) sc -= 50000;
             else if (len > e.body.length) sc += (hunting && e === huntTarget) || len >= e.body.length + huntAdv ? 900 : -150;
             else sc -= 50000;
           }
@@ -1605,10 +1973,10 @@
             const area = floodArea(n, cap);
             if (area < len + 3) sc -= 6000 - area * 20; else sc += Math.min(area, cap) * 1.5;
             if (dodging && (shotDanger[n] & ~myBit)) sc -= 3000;
-            sc -= bombPenalty(ix(n), iy(n));
+            sc -= bombPenalty(ix(n), iy(n), ai);
             for (const e of snakes) {
-              if (e === ai || e.state !== 'alive' || !e.body.length || e.invMs > 0) continue;
-              if (e.body.length < len) continue;
+              if (immune || e === ai || e.state !== 'alive' || !e.body.length || e.invMs > 0) continue;
+              if (e.body.length < len && e.immuneMs <= 0) continue;
               const eh = e.body[0];
               const dist = wrapDist(ix(n), iy(n), eh.x, eh.y);
               if (dist <= 1) sc -= 900;
@@ -1663,7 +2031,7 @@
         const o = occOwner[n];
         if (o < 0 || o === ai.idx) continue;
         const t = snakes[o];
-        if (t.state !== 'alive' || t.invMs > 0) return;
+        if (t.state !== 'alive' || t.invMs > 0 || t.immuneMs > 0) return;
         let chance = diff.shootChance;
         if (t.isHuman) chance *= diff.humanShotFactor;
         if (Math.random() < chance) fire(ai);
@@ -1742,11 +2110,14 @@
       const looks = [[0, -1], [1, 0.2], [0, 1], [-1, 0.2]];
       for (const c of COLORS) {
         out.seg[c] = [segmentSprite(px, PAL[c], false), segmentSprite(px, PAL[c], true)];
-        out.head[c] = looks.map(([lx, ly]) => mushroomSprite(px * 1.75, PAL[c], lx, ly, true));
+        out.head[c] = looks.map(([lx, ly]) => solidSprite(px * BALANCE.headScale, PAL[c].main, lx, ly, true));
         out.spore[c] = sporeSprite(px, PAL[c]);
       }
-      out.power = mushroomSprite(px * 1.7, GOLD, 0, 0.3, false);
-      out.glow = glowSprite(px * 4, 'rgba(255,214,90,0.55)');
+      out.power = moonSprite(px * 1.5);
+      out.moonGlow = glowSprite(px * 4, 'rgba(225,232,255,0.5)');
+      out.golden = goldenSprite(px * 1.2);
+      out.glow = glowSprite(px * 4, 'rgba(255,214,90,0.6)');
+      out.tile = tileSprite(px);
       out.shield = glowSprite(px * 3, 'rgba(255,255,255,0.35)');
       return out;
     }
@@ -1805,31 +2176,6 @@
       g.beginPath();
       g.arc((CX + 0.5) * u, (CY + 0.5) * u, u * 4.2, 0, Math.PI * 2);
       g.fill();
-
-      // ring obstacle tiles
-      for (let y = 0; y < ROWS; y++) {
-        for (let x = 0; x < COLS; x++) {
-          if (!OBSTACLE[y * COLS + x]) continue;
-          const px = x * u, py = y * u;
-          g.fillStyle = '#4b4b52';
-          roundRectPath(g, px + u * 0.02, py + u * 0.02, u * 0.96, u * 0.96, u * 0.28);
-          g.fill();
-          g.fillStyle = '#7a7882';
-          roundRectPath(g, px + u * 0.12, py + u * 0.1, u * 0.76, u * 0.6, u * 0.22);
-          g.fill();
-          g.fillStyle = 'rgba(255,240,210,0.12)';
-          g.beginPath();
-          g.arc(px + u * 0.35, py + u * 0.32, u * 0.1, 0, Math.PI * 2);
-          g.fill();
-        }
-      }
-      // opening markers (small chevrons pointing inward)
-      g.fillStyle = 'rgba(255,214,90,0.35)';
-      for (const [gx, gy] of GAP_POINTS) {
-        g.beginPath();
-        g.arc((gx + 0.5) * u, (gy + 0.5) * u, u * 0.12, 0, Math.PI * 2);
-        g.fill();
-      }
 
       // top/bottom walls (danger) and gates (wrap)
       const wallH = Math.max(3, u * 0.16);
@@ -1943,6 +2289,23 @@
       ctx.save();
       if (s.invMs > 0) ctx.globalAlpha = 0.5 + 0.35 * Math.sin(now / 55);
 
+      // immunity aura: rainbow shimmer (Starman-style); flickers in the last seconds
+      if (s.immuneMs > 0) {
+        const warn = s.immuneMs < BALANCE.golden.warnMs;
+        if (!warn || Math.floor(now / 90) % 2 === 0) {
+          const prevA = ctx.globalAlpha;
+          ctx.globalAlpha = warn ? 0.45 : 0.6;
+          for (let i = 0; i < len; i++) {
+            ctx.fillStyle = `hsl(${(now / 3 + i * 32) % 360},100%,62%)`;
+            ctx.beginPath();
+            ctx.arc((s.px[i] + 0.5) * u, (s.py[i] + 0.5) * u, u * (i === 0 ? 0.8 : 0.66), 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalAlpha = prevA;
+        }
+        if (state === 'playing' && Math.random() < 0.3) sparkle(s.px[0], s.py[0], GOLD.light, 1);
+      }
+
       // connector "spine"
       ctx.strokeStyle = s.pal.dark;
       ctx.lineWidth = u * 0.5;
@@ -1969,9 +2332,9 @@
 
       // head
       const head = sprites.head[s.color][s.dir];
-      const hs = u * 1.75 * 1.1;
-      const bob = Math.sin(now / 120 + s.idx) * u * 0.03;
-      const hx = (s.px[0] + 0.5) * u, hy = (s.py[0] + 0.5) * u - u * 0.18 + bob;
+      const hs = u * BALANCE.headScale * 1.25;
+      const bob = Math.sin(now / 120 + s.idx) * u * 0.02;
+      const hx = (s.px[0] + 0.5) * u, hy = (s.py[0] + 0.5) * u + bob;
       ctx.drawImage(head, hx - hs / 2, hy - hs / 2, hs, hs);
 
       if (s.flashMs > 0) {
@@ -1989,7 +2352,7 @@
 
       // spawn shield
       if (s.invMs > 0) {
-        const r = u * (1.3 + 0.1 * Math.sin(now / 90));
+        const r = u * (1.05 + 0.1 * Math.sin(now / 90));
         ctx.save();
         ctx.globalAlpha = Math.min(1, s.invMs / 400);
         ctx.strokeStyle = '#ffffff';
@@ -1997,7 +2360,19 @@
         ctx.setLineDash([u * 0.35, u * 0.25]);
         ctx.lineDashOffset = -now / 30;
         ctx.beginPath();
-        ctx.arc(hx, hy + u * 0.15, r, 0, Math.PI * 2);
+        ctx.arc(hx, hy, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      // immunity timer ring around the head
+      if (s.immuneMs > 0) {
+        const p = s.immuneMs / BALANCE.golden.immunityMs;
+        ctx.save();
+        ctx.strokeStyle = s.immuneMs < BALANCE.golden.warnMs ? '#ff6b5c' : GOLD.main;
+        ctx.lineWidth = Math.max(2, u * 0.14);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(hx, hy, u * 1.0, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -2009,7 +2384,7 @@
       ctx.textBaseline = 'middle';
       ctx.lineWidth = Math.max(2, fs * 0.22);
       ctx.strokeStyle = 'rgba(0,0,0,.75)';
-      const by = hy - u * 1.15;
+      const by = hy - u * 1.1;
       ctx.strokeText(String(len), hx, by);
       ctx.fillStyle = s.isHuman ? '#fff' : s.pal.light;
       ctx.fillText(String(len), hx, by);
@@ -2065,7 +2440,7 @@
           ctx.fillText(String(secs), x, y + fs * 0.04);
         } else {
           // blast flash
-          const k = Math.max(0, b.blastMs / ROUND_TUNING.bomb.detonationMs);
+          const k = Math.max(0, b.blastMs / BALANCE.bomb.detonationMs);
           const g = ctx.createRadialGradient(x, y, 0, x, y, R * (1.05 + 0.15 * (1 - k)));
           g.addColorStop(0, `rgba(255,250,230,${0.9 * k})`);
           g.addColorStop(0.6, `rgba(255,170,90,${0.6 * k})`);
@@ -2087,25 +2462,35 @@
       ctx.translate(ox, oy);
       ctx.drawImage(bg, 0, 0, COLS * u, ROWS * u);
 
-      // central power-up
+      // center ring ("cornucopia") — drawn live because it rises in Phase 2
+      let anyRing = false;
+      for (let i = 0; i < N; i++) {
+        if (!OBSTACLE[i]) continue;
+        anyRing = true;
+        ctx.drawImage(sprites.tile, ix(i) * u, iy(i) * u, u, u);
+      }
+      if (anyRing) {
+        ctx.fillStyle = 'rgba(255,214,90,0.35)';
+        for (const [gx, gy] of GAP_POINTS) { ctx.beginPath(); ctx.arc((gx + 0.5) * u, (gy + 0.5) * u, u * 0.12, 0, Math.PI * 2); ctx.fill(); }
+      }
+
+      // full moon (center growth)
       const pcx = (CX + 0.5) * u, pcy = (CY + 0.5) * u;
       if (powerAvailable) {
-        const pulse = 1 + 0.12 * Math.sin(now / 260);
-        const gs = u * 4 * pulse;
-        ctx.drawImage(sprites.glow, pcx - gs / 2, pcy - gs / 2, gs, gs);
-        const ps = u * 1.7 * 1.1;
-        const bob = Math.sin(now / 300) * u * 0.08;
-        ctx.drawImage(sprites.power, pcx - ps / 2, pcy - ps / 2 - u * 0.15 + bob, ps, ps);
-        if (state === 'playing' && Math.random() < 0.08) sparkle(CX + (Math.random() - 0.5) * 1.6, CY + (Math.random() - 0.5) * 1.2, GOLD.light, 1);
+        const pulse = 1 + 0.1 * Math.sin(now / 420);
+        const gs = u * 3.6 * pulse;
+        ctx.drawImage(sprites.moonGlow, pcx - gs / 2, pcy - gs / 2, gs, gs);
+        const ps = u * 1.5;
+        ctx.drawImage(sprites.power, pcx - ps / 2, pcy - ps / 2, ps, ps);
       } else if (state === 'playing' || state === 'paused') {
-        const p = 1 - powerTimer / POWER_RESPAWN_MS;
+        const p = 1 - powerTimer / BALANCE.moon.respawnMs;
         ctx.save();
-        ctx.strokeStyle = 'rgba(255,214,90,0.18)';
+        ctx.strokeStyle = 'rgba(230,235,255,0.16)';
         ctx.lineWidth = u * 0.16;
         ctx.beginPath(); ctx.arc(pcx, pcy, u * 0.9, 0, Math.PI * 2); ctx.stroke();
-        ctx.strokeStyle = 'rgba(255,214,90,0.7)';
+        ctx.strokeStyle = 'rgba(240,236,210,0.7)';
         ctx.beginPath(); ctx.arc(pcx, pcy, u * 0.9, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); ctx.stroke();
-        ctx.fillStyle = 'rgba(255,230,160,0.85)';
+        ctx.fillStyle = 'rgba(250,246,225,0.85)';
         ctx.font = `800 ${Math.max(9, u * 0.6)}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -2124,6 +2509,21 @@
         ctx.drawImage(sprites.spore[sp.color], (sp.x + 0.5) * u - sz / 2, (sp.y + 0.5) * u - sz / 2, sz, sz);
       }
 
+      // golden mushroom (immunity)
+      if (golden.active) {
+        const left = BALANCE.golden.lifetimeMs - golden.age;
+        if (!(left < 3000 && Math.floor(now / 130) % 2 === 0)) {
+          const gx = (golden.x + 0.5) * u, gy = (golden.y + 0.5) * u;
+          const pulse = 1 + 0.15 * Math.sin(now / 160);
+          const gs = u * 3 * pulse;
+          ctx.drawImage(sprites.glow, gx - gs / 2, gy - gs / 2, gs, gs);
+          const ps = u * 1.2 * 1.25;
+          const bob = Math.sin(now / 200) * u * 0.1;
+          ctx.drawImage(sprites.golden, gx - ps / 2, gy - ps / 2 + bob, ps, ps);
+        }
+        if (state === 'playing' && Math.random() < 0.12) sparkle(golden.x + (Math.random() - 0.5), golden.y + (Math.random() - 0.5), GOLD.light, 1);
+      }
+
       drawBombs(now);
 
       // respawn markers
@@ -2137,7 +2537,7 @@
         ctx.lineWidth = u * 0.14;
         ctx.beginPath(); ctx.arc(x, y, u * 0.9, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); ctx.stroke();
         ctx.globalAlpha = 0.35 + 0.3 * p;
-        const hs = u * 1.4;
+        const hs = u * BALANCE.headScale * 1.25;
         ctx.drawImage(sprites.head[s.color][s.spawn.dir], x - hs / 2, y - hs / 2, hs, hs);
         ctx.restore();
       }
@@ -2205,6 +2605,21 @@
         ctx.fillText(f.text, (f.x + 0.5) * u, (f.y + 0.5) * u);
       }
       ctx.globalAlpha = 1;
+
+      // phase banner
+      if (phaseBannerMs > 0 && state !== 'countdown') {
+        const W = COLS * u, H = ROWS * u, k = phaseBannerMs / 2200;
+        const fs = Math.min(W, H) * 0.14;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, k * 3);
+        ctx.font = `900 ${fs}px system-ui, sans-serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = fs * 0.1; ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+        ctx.strokeText(`PHASE ${roundNumber}`, W / 2, H * 0.3);
+        ctx.fillStyle = '#ffd23f';
+        ctx.fillText(`PHASE ${roundNumber}`, W / 2, H * 0.3);
+        ctx.restore();
+      }
 
       // countdown / GO
       if (state === 'countdown' || goFlashMs > 0) {
@@ -2292,13 +2707,15 @@
         return;
       }
       if (state === 'select' && k >= '1' && k <= '4') { chooseColor(COLORS[+k - 1]); return; }
+      if (code === 'KeyN' && canAdvanceManually()) { action('advance'); return; }
       if (screen === 'out' && code === 'KeyW') { action('watch'); }
     }
 
     function confirmKey() {
       if (state === 'ready') action('start');
       else if (state === 'paused') resume();
-      else if (state === 'over') action(humanWon() ? 'next' : 'newgame');
+      else if (state === 'over') action('newgame');
+      else if (screen === 'phase1') action('enter2');
       else if (screen === 'out') action('newgame');
     }
 
@@ -2382,6 +2799,8 @@
     overlay.addEventListener('mousedown', (e) => e.preventDefault()); // keep keyboard focus on the game
     pauseBtn.addEventListener('click', () => (state === 'paused' ? resume() : pause()));
     pauseBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    nextBtn.addEventListener('click', () => action('advance'));
+    nextBtn.addEventListener('mousedown', (e) => e.preventDefault());
     dpad.addEventListener('pointerdown', dpadDown);
     dpad.addEventListener('pointermove', dpadMove);
     dpad.addEventListener('pointerup', dpadUp);
@@ -2440,8 +2859,8 @@
     if (opts.debug) {
       instance.debug = {
         get state() { return state; }, get screen() { return screen; }, get round() { return roundNumber; },
-        snakes, spores, shots, OBSTACLE, COLS, ROWS, CX, CY, CONST: { START_LEN, START_LIVES, SHOT_DAMAGE, POWER_GROWTH, POWER_RESPAWN_MS, INVINCIBLE_MS, RESPAWN_DELAY_MS },
-        get tickMs() { return tickMs; }, get settings() { return settings; }, roundSettings, ROUND_TUNING, BOMB_MAX_RADIUS, bombs,
+        snakes, spores, shots, OBSTACLE, COLS, ROWS, CX, CY, CONST: { START_LEN, START_LIVES, SHOT_DAMAGE, POWER_GROWTH: BALANCE.moon.growth, POWER_RESPAWN_MS: BALANCE.moon.respawnMs, INVINCIBLE_MS, RESPAWN_DELAY_MS },
+        get tickMs() { return tickMs; }, get settings() { return settings; }, roundSettings, BALANCE, BOMB_MAX_RADIUS, bombs,
         spawnBomb, clearBombs, get bombTimer() { return bombTimer; }, set bombTimer(v) { bombTimer = v; },
         get powerAvailable() { return powerAvailable; }, get winner() { return winner; },
         chooseColor, startMatch, action, fire, queueTurn, pause, resume, stepIdx, spawnSpore,
@@ -2449,13 +2868,15 @@
         deathStats,
         setNoAI(v) { for (const s of snakes) s.noAI = !!v; },
         setRound(v) { roundNumber = v; applyRound(); },
+        get mode() { return mode; }, setMode, golden, spawnGolden, get phaseUnits() { return phaseUnits; }, addUnits, advancePhase,
+        setRingImmediate, RING_MASK, get ringPending() { return ringPending; }, get goldenTimer() { return goldenTimer; }, set goldenTimer(v) { goldenTimer = v; },
         get startRound() { return startRound; }, setStartRound,
         skipCountdown() { if (state === 'countdown') { countdownMs = 0; step(STEP_MS); } },
         advance(ms) { let t = 0; while (t < ms) { step(STEP_MS); t += STEP_MS; } },
         tick() { gameTick(); },
         rebuildOcc, clearSpores() { for (const sp of spores) sp.active = false; },
         placeSpore(x, y, color) { const sp = spores.find((p) => !p.active); sp.active = true; sp.x = x; sp.y = y; sp.color = color; sp.age = 0; },
-        setBody(s, cells, dir) { s.body.length = 0; for (const c of cells) s.body.push({ x: c[0], y: c[1] }); s.dir = dir; s.state = 'alive'; s.queue.length = 0; syncFrom(s); rebuildOcc(); },
+        setBody(s, cells, dir) { s.body.length = 0; for (const c of cells) s.body.push({ x: c[0], y: c[1] }); s.dir = dir; s.lastDir = dir; s.foldTicks = 0; s.state = 'alive'; s.queue.length = 0; syncFrom(s); rebuildOcc(); },
         freeze(s) { s.state = 'respawn'; s.respawnMs = 1e12; s.body.length = 0; rebuildOcc(); },
         setLives(s, n) { s.lives = n; },
         enableTouch, layout

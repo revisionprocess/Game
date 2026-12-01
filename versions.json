@@ -13,5 +13,10 @@
     "version": 3,
     "date": "2026-12-01",
     "notes": "Choose your starting round (after picking a color and on Game Over)"
+  },
+  {
+    "version": 4,
+    "date": "2026-12-01",
+    "notes": "Phases (Growth, Competition, Boredom), Easy/Medium/Hard, turn-around movement, small solid heads, golden-mushroom immunity, full moon"
   }
 ]

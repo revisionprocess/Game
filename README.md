@@ -40,63 +40,73 @@ Embed safety: all CSS is scoped under `.ag-root`, and the only global is `window
 Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 
 ## Controls
-- **Desktop:** Arrow keys or WASD to steer · Space to fire · **Z** (or P / Esc) to pause and resume · 1–4 to pick a color · Enter to start or play again.
+- **Desktop:** Arrow keys or WASD to steer, including **turning straight around**. Space fires. **Z** (or P / Esc) pauses and resumes. **N** moves on to Phase 2 after you chose "Continue playing". 1–4 picks a color, and Enter starts or plays again.
 - **Touch** (switches on automatically): a D-pad for the left thumb (slide your thumb to change direction, or swipe on the arena) and a FIRE button for the right thumb.
 
-## Rules (as implemented)
+## Setup
+**Choose a color → difficulty (EASY · MEDIUM · HARD; Medium is the default) → starting phase (− PHASE N +; Phase 1 is the default) → PLAY.**
+The Game Over screen has the same difficulty slider (it keeps your last choice) and the phase picker (always back at Phase 1). PLAY restarts with the same color.
+Starting on a higher phase uses exactly the settings you'd have if you'd played up to it, and every new game starts from a clean state.
+
+## Phases
+| Phase | What happens |
+|---|---|
+| 1 – Growth | No center ring, no Boredom, passive rivals that never shoot at or hunt you. Collect **10** of your spores. Then the game pauses and shows **PHASE 1 COMPLETE**: *Enter Phase 2* or *Continue playing*. If you continue, a **PHASE 2 ▸** button (or N) is there whenever you're ready. |
+| 2 – Competition | The stone ring (the "cornucopia") rises around the center, cell by cell as each spot becomes free. Rivals get a little bolder. |
+| 3 – Boredom | Boredom storms start: one at a time, a 6 s countdown, small circles. |
+| 4+ | Everything ramps smoothly: rival skill, speed, and bomb frequency, size, count and countdown. |
+
+- **Phase goal** (shown top-right next to the phase number): collect your own-color spores. Phase 1 needs 10, Phase 2 needs 12, then +2 per phase up to 40. The full moon counts as 3.
+- Being the last snake standing also completes a phase.
+- Your length and lives carry over between phases. Eliminated rivals return with full lives at the start of each phase.
+- You get +1 life every 5 phases (max 6).
+- The game ends when you run out of lives.
+
+Intended feel (bands shown in the phase picker):
+- Phases 1–3: Gentle
+- Phases 4–6: Rising
+- Phases 7–10: Challenging
+- Phases 11–15: Difficult
+- Phases 16–20: Brutal
+- Phases 21–25: Relentless
+- Phases 26+: Legendary
+
+Rival skill keeps rising until Phase 30, then holds.
+
+## Rules
 - Eat spores in your own color: +1 segment. Other colors: −1, but never below 1 and never fatal.
-- Firing costs 1 segment and needs a length of at least 2. With only 1 segment the button does nothing. There is a 0.42 s cooldown.
-- A shot strips **2 segments** from whoever it hits. A shot that hits a rival who is only a head costs that rival a life.
-- **Collisions:** when two snakes touch (head into body, or head-on), the longer one wins. The loser loses a life, and the winner loses length equal to the loser's (never below 1, and never a life). Equal lengths: both lose a life. Each pair is resolved once per tick.
-- Each snake has 4 lives. After losing one it respawns in its corner after 1.6 s, then is invincible for 2.4 s (shown by blinking and a dashed shield). While invincible it passes through others.
-- **Golden mushroom** in the center: +3 segments, comes back after 20 s (a countdown ring is shown).
-- **Center ring:** a symmetric ring with 4 openings. Running into it doesn't kill: you slide sideways toward the nearest opening, or reverse if you're boxed in.
-- **Edges:** left and right wrap around. The top and bottom walls cost a life, except the purple gates in the middle, which wrap top↔bottom.
-- The last snake standing wins.
-
-## Rounds & difficulty
-Flow: **choose a color → choose a starting round → PLAY**. The round picker (− ROUND N +) starts at Round 1. You can pick any higher round without unlocking it, and there's no maximum (hold + to count up fast, or use the arrow keys). The picker shows what that round's conditions will be.
-
-Win a round to move on to the next one (**Next Round**). If you lose, the run is over. The Game Over screen shows the same picker, always reset to Round 1, and **PLAY** restarts with your current color. You don't have to pick it again.
-
-A chosen starting round uses the same `roundSettings()` as natural progression. Starting on Round 5 is identical to reaching Round 5 by winning. Every new run starts from a clean state.
-
-| Round | Boredom | Opponents | Speed (ms per step) |
-|---|---|---|---|
-| 1 | none | Easy | 130 |
-| 2 | introduced (1 at a time, r 3.2) | Easy | 130 |
-| 3 | active | Normal | 130 |
-| 4 | up to 2 at once | Hard | 122 |
-| 5 | up to 2 | Expert | 114 |
-| 6 | up to 3 | Master | 106 |
-| 7+ | bigger, more often | Legend (cap) | −8 per round, capped at 88 |
-
-## Boredom
-Storm circles appear with a countdown in the middle. As the timer runs down they pulse faster and the outline turns red. When the countdown hits zero the circle detonates:
-- Any snake whose **head** is inside loses a life. This includes snakes that are briefly invincible after respawning.
-- If the head got out but part of the body is still inside, that part of the body is blown off.
-- Snakes outside the circle are untouched. The circle is only dangerous at the moment it detonates.
-
-Fairness rules:
-- One bomb never covers more than 20% of the arena.
-- Bombs stay inside the arena and never overlap each other.
-- Bombs never land on a respawn corner.
-- Each round starts with a 6-second quiet period.
-- The countdown is always long enough to walk out from the very center.
-- When you lose a life, all active bombs are cleared.
+- Firing costs 1 segment and needs a length of at least 2. With only 1 segment the button does nothing. A shot strips 2 segments from whoever it hits, or costs a life if the target is only a head.
+- **Collisions:** the longer snake wins. The loser loses a life, and the winner loses length equal to the loser's (never below 1). Equal lengths: both lose a life.
+- **Turning around:** the head walks back along its own body, which folds behind it and then straightens out. You don't lose, gain or skip any segments, and you can't crash into yourself while doing it.
+- **Full moon** (center): +3 length. It comes back 20 s after someone takes it.
+- **Golden mushroom** (appears at random safe spots every ~24 s and fades after 12 s): **8 s of immunity**.
+  - Rivals and Boredom can't hurt you.
+  - Shots bounce off.
+  - You win every bump at no cost.
+  - A rainbow shimmer and a ring around your head count down your immunity, and both flicker in the last 2 seconds.
+  - Walls and running into yourself still count.
+- **Boredom:** storm circles with a countdown. When one detonates, a snake whose head is inside loses a life, and any body part still inside is blown off. Immunity and the brief shield after respawning both protect you.
+  - Bombs never cover more than 20% of the arena, never overlap, and never land on a respawn corner.
+  - The countdown always leaves time to walk out from the center.
+  - All active bombs clear when you lose a life.
+- **Edges:** left and right wrap around. The top and bottom walls cost a life, except the purple gates, which wrap top↔bottom.
 
 ## Tuning
-Everything for round progression is in `ROUND_TUNING`, near the top of `src/arena-game.js`:
+Every balance value is in the **`BALANCE`** block near the top of `src/arena-game.js`:
 
-- `aiStartRound`
-- `baseTickMs`, `speedStartRound`, `tickStepMs`, `minTickMs`
-- `bomb.startRound`, `firstDelayMs`
-- `baseIntervalMs`, `intervalStepMs`, `minIntervalMs`
-- `baseRadius`, `radiusStep`, `maxAreaFraction`, `radiusJitter`
-- `baseCountdownMs`, `countdownStepMs`, `minCountdownMs`, `escapeMarginMs`
-- `maxActiveByRound`, `detonationMs`
+| Area | Settings |
+|---|---|
+| Phase goals | `phase1Goal`, `phaseGoalBase` / `Step` / `Max` |
+| Phase features | `ringFromPhase`, `bombsFromPhase`, `phase1PassiveAI` |
+| Between phases | `reviveRivalsEachPhase`, `lifeBonusEveryPhases`, `maxLives` |
+| Difficulty modes | `modes.easy` / `medium` / `hard`: `phaseScale` (how fast pressure grows), bomb countdown and interval multipliers, top speed, golden mushroom frequency |
+| Rival strength | `curvePhases`, `curveExponent`, `aiFrom` → `aiTo` (aggression, shooting, dodging, how far they'll chase the golden mushroom), `aiRampEveryMs`, `aiRampMax` |
+| Speed | `baseTickMs`, `gentlePhases`, `tickStepMs` |
+| Boredom | the `bomb.*` group: interval, radius, 20% cap, countdown, max at once |
+| Power-ups | `moon.growth`, `moon.respawnMs`, `golden.intervalMs`, `golden.lifetimeMs`, `golden.immunityMs`, `golden.warnMs` |
+| Look | `headScale` |
 
-AI skill levels are in the `DIFFICULTY` table. `roundSettings(round)` turns these values into the settings for each round.
+`roundSettings(phase, mode)` turns these values into the settings for one phase. Both natural progression and a chosen starting phase use it.
 
 ## Changes from the original
 - Full rewrite. Fixed-timestep simulation (60 Hz, snake step every 130 ms) with interpolated rendering. Pooled particles, shots and spores. Pre-rendered sprites.
