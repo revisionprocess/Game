@@ -43,9 +43,10 @@ Mounting by hand: `ArenaGame.mount(element)` returns `{ destroy() }`.
 - **Desktop:** Arrow keys or WASD to steer, including turning straight around. **Space** uses power-ups (see below). Without one it does nothing. **ENTER** moves to the next phase once you've reached the goal. **Z** (or P / Esc), or the PAUSE button under the arena, pauses and resumes. 1–4 picks a color.
 - **Touch** (switches on automatically): a D-pad for the left thumb (or swipe the arena) and an **ACTION** button for the right thumb (same as Space). To move on, tap the bouncing **PHASE COMPLETE** banner or the **NEXT PHASE ▸** button under the arena.
 
-## Setup
-**Choose a color → starting phase (− PHASE N +, from 1 to 10; Phase 1 is the default) → PLAY.** There are no difficulty settings: difficulty comes from the phase.
-The Game Over screen shows your **score** and the phase you reached, plus the phase picker (always back at Phase 1). PLAY restarts with the same color.
+## Starting a game
+**Open the game → choose a color → play.** Choosing a color starts Phase 1 right away. There are no other options, instructions or phase selection.
+- Every new game and every restart begins at Phase 1. Higher phases have to be earned.
+- The Game Over screen shows your score and the phase you reached. **PLAY AGAIN** restarts at Phase 1 with the same color, and **Change color** goes back to the color screen.
 
 ## Phases & scoring
 There are exactly 10 phases. Each one has its own spore goal, and its counter starts at 0:
@@ -55,7 +56,7 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
 | Spore goal | 15 | 30 | 45 | 60 | 75 | 90 | 105 | 120 | 135 | 150+ (endless) |
 
 - **Screen layout** (everything sits outside the arena):
-  - Top: **PHASE** on the left, **LIVES** (hearts) on the right. A ★ timer appears there while you're immune.
+  - Top: **PHASE** on the left, your **LIVES** (big hearts) on the right, and in the center each opponent's lives as small dots in its color. A lost life leaves an empty dot. A ★ timer appears next to your hearts while you're invincible.
   - Below the arena, in the center: the **power-up inventory**. It shows the active ability with its time left, then your stored power-ups in pickup order, with a "PRESS SPACE TO USE" or "TAP ACTION" hint. It shows "NO POWER-UPS" when empty.
   - Below the arena: the **PAUSE** button on the left (it turns into RESUME while paused) and the big **spore counter** on the right, with **GOAL: 25** under it. In Phase 10 it says **UNLIMITED** instead.
 - **The spore counter** is its own number, separate from your length.
@@ -68,6 +69,7 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
 - Your **total score** (every own-color spore in the game) is kept separately and shown on the Game Over screen.
 - Wrong-color spores count toward neither.
 - **Rival lives** show as small dots in the rival's color above its head, one per life.
+- **Two ways to complete a phase:** reach the spore goal, **or** eliminate all three opponents (every one of their lives). Either one shows the same banner.
 - Reaching the goal **doesn't** move you on and doesn't pause the game. A bouncing **PHASE N COMPLETE! / PRESS ENTER TO ADVANCE** banner appears, and you can press ENTER whenever you like, or keep playing and scoring.
 - Moving on:
   - increases the phase
@@ -81,19 +83,22 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
   - Phase 2: the stone ring rises.
   - Phase 3: Boredom storms start.
   - After that, rivals, speed and Boredom ramp up every phase.
-- If you knock out every rival, they come back after 5 s. Eliminated rivals also return at the start of each new phase.
+- **An opponent with 0 lives stays out for the rest of the phase.** No respawn and no replacement. Everyone comes back when you start the next phase. Boredom and the other hazards keep running while you finish up.
 - The game ends when you run out of lives.
 
 ## Rules
 - Eat spores in your own color: +1 segment. Other colors: −1, but never below 1 and never fatal.
-- **Shooting is only possible during Free Fire (C).** Each shot still costs 1 segment and needs a length of at least 2. A shot strips 2 segments from whoever it hits, or costs a life if the target is only a head.
+- **Shooting is only possible during Free Fire (C), and it's free.** It doesn't cost length or points.
+  - A **body hit severs** the target where it was hit. It keeps its head and the segments before the hit, and everything from the hit point to the tail drops off as loose spores in its color.
+  - A body hit never costs a life. A **head hit** costs a life (+5 if it was your shot).
+  - Each shot can only hit once.
 - **Collisions:** the longer snake wins. The loser loses a life, and the winner loses length equal to the loser's (never below 1). Equal lengths: both lose a life.
 - **Turning around:** the head walks back along its own body, which folds behind it and then straightens out. You don't lose, gain or skip any segments, and you can't crash into yourself while doing it.
 - **Full moon** (center): +3 length. It comes back 20 s after someone takes it.
 - **Power-up mushrooms** are white with a gold rim and a big letter. They appear at random safe spots about every 27 s, up to 2 at a time, and fade after 14 s. Picking one up only **stores** it (up to 6). Space uses them one at a time, in order:
   - **A – Invincibility** (8 s): rainbow shimmer. Rivals, shots and Boredom can't hurt you, and you win every bump at no cost. Walls and running into yourself still count.
   - **B – Bomb:** drops a bomb in your color where you are, with a 2.5 s countdown and a 3.2-cell blast. It hurts rivals the same way Boredom does, but never you. Taking a rival's life with it earns +5.
-  - **C – Free Fire** (10 s): tap Space to shoot.
+  - **C – Free Fire** (10 s): tap Space to shoot. Shots are free and sever where they hit.
   - **D – Speed Boost** (8 s): hold Space to move 1.8× faster.
   - While A, C or D is running, Space controls that ability and never uses the next stored one.
   - Stored power-ups carry over into the next phase. Active ones end when the phase changes or you lose a life.
@@ -131,7 +136,7 @@ Every balance value is in the **`BALANCE`** block near the top of `src/arena-gam
 - Shots now hit directly (2 segments) and no longer do area damage when they expire. Shots that collide cancel each other out.
 - Bounces off the ring are a predictable slide instead of a backtrack.
 - **Removed:** bonus heart pickups and the loading/title splash (branding). Boredom came back in a reworked form (see above).
-- **AI:** BFS pathfinding with flood-fill safety checks. It dodges shots, avoids longer rivals, hunts much shorter ones (any body part counts), goes for the golden mushroom and fires when a rival is in its line. It avoids Boredom zones and walks out of them before they detonate. Difficulty is set by the round number. Within a single match the AI also gets more aggressive over time, so matches don't stall. The easier levels go easier on the human player.
+- **AI:** BFS pathfinding with flood-fill safety checks. It dodges shots, avoids longer rivals, hunts much shorter ones (any body part counts), grabs power-ups (shooting only during its own Free Fire). It avoids Boredom zones and walks out of them before they detonate. Difficulty is set by the round number. Within a single match the AI also gets more aggressive over time, so matches don't stall. The easier levels go easier on the human player.
 - Pauses automatically when the tab is hidden or the window loses focus.
 
 ## Still to test on real devices

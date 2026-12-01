@@ -38,5 +38,10 @@
     "version": 8,
     "date": "2026-12-01",
     "notes": "Lettered power-ups A\u2013D with inventory (Space to use), shooting only with C, player bombs, speed boost, rare colored hearts"
+  },
+  {
+    "version": 9,
+    "date": "2026-12-01",
+    "notes": "Free shots that sever bodies, opponent lives in the top bar, permanent eliminations, win a phase by goal or by eliminating everyone, color-to-play home screen"
   }
 ]

@@ -43,9 +43,9 @@ console.log('\nMechanics');
     const ok = await page.evaluate((c) => {
       const d = G.debug; d.chooseColor(c);
       const humans = d.snakes.filter((s) => s.isHuman);
-      return humans.length === 1 && humans[0].color === c && d.state === 'ready';
+      return humans.length === 1 && humans[0].color === c && d.state === 'countdown' && d.round === 1;
     }, color);
-    check(`select ${color} -> human controls ${color}`, ok);
+    check(`select ${color} -> human controls ${color} and Phase 1 starts`, ok);
   }
 
   // Start match -> countdown -> playing; round 1
@@ -98,9 +98,9 @@ console.log('\nMechanics');
   check('matching spore grows +1', res.growLen === 4, res);
   check('wrong spore shrinks -1', res.shrinkLen === 3, res);
   check('wrong spore at length 1 never kills', res.len1WrongSpore.len === 1 && res.len1WrongSpore.lives === res.len1WrongSpore.livesBefore && res.len1WrongSpore.state === 'alive', res.len1WrongSpore);
-  check('shooting costs exactly 1 segment', res.shoot.fired && res.shoot.len === 6 && res.shoot.activeShots === 1, res.shoot);
-  check('shooting at length 1 does nothing (no death)', !res.shoot1.fired && res.shoot1.len === 1 && res.shoot1.state === 'alive', res.shoot1);
-  check('shot cooldown prevents spam', res.cooldown.a && !res.cooldown.b && res.cooldown.len === 3, res.cooldown);
+  check('shooting does not shorten the shooter', res.shoot.fired && res.shoot.len === 7 && res.shoot.activeShots === 1, res.shoot);
+  check('even a 1-segment player can shoot during Free Fire (no cost)', res.shoot1.fired && res.shoot1.len === 1 && res.shoot1.state === 'alive', res.shoot1);
+  check('shot cooldown prevents spam', res.cooldown.a && !res.cooldown.b && res.cooldown.len === 4, res.cooldown);
 
   // projectile travel + damage
   const pr = await page.evaluate(() => {
@@ -123,7 +123,23 @@ console.log('\nMechanics');
     return { hit, before, after: blue.body.length, blueState: blue.state, ms: Math.round(t) };
   });
   check('projectile travels and hits', pr.hit, pr);
-  check('projectile removes 2 segments', pr.before - pr.after === 2 || pr.blueState !== 'alive', pr);
+  const sev = await page.evaluate(() => {
+    const d = G.debug; const [red, blue] = d.snakes; d.clearSpores(); d.shots.forEach((s) => (s.active = false));
+    const col = 30;
+    const cells = []; for (let k = 0; k < 11; k++) cells.push([col, 12 - k]);   // head at (30,12), tail at (30,2)
+    blue.invMs = 0; blue.lives = 4; d.setBody(blue, cells, 2);
+    // shoot along row 7: that's body index 5 -> head + segments 1..4 remain
+    d.setBody(red, [[24, 7], [23, 7], [22, 7]], 1); red.shotCd = 0; (red.freeFireMs = 1e6, d.fire(red));
+    d.setBody(red, [[3, 22], [2, 22], [1, 22]], 1);
+    let t = 0; while (t < 800 && blue.body.length === 11) { d.setBody(blue, cells, 2); d.advance(16); t += 16; }
+    const body = blue.body.map((b) => b.x + ',' + b.y);
+    const loose = d.spores.filter((sp) => sp.active && sp.color === 'blue' && sp.x === col && sp.y <= 7).map((sp) => sp.y).sort((a, b) => a - b);
+    const shotsLeft = d.shots.filter((s) => s.active).length;
+    return { len: blue.body.length, body, lives: blue.lives, loose, shotsLeft, t };
+  });
+  check('a body shot severs at the struck segment (head side kept)', sev.len === 5 && sev.body[0] === '30,12' && sev.body[4] === '30,8' && sev.lives === 4, sev);
+  check('severed segments become loose spores of that color', JSON.stringify(sev.loose) === JSON.stringify([2, 3, 4, 5, 6, 7]), sev.loose);
+  check('one projectile hits once (it disappears)', sev.shotsLeft === 0, sev);
 
   // projectile hitting a length-1 target costs a life
   const p1 = await page.evaluate(() => {
@@ -383,7 +399,7 @@ console.log('\nPhases & Boredom');
     let firstAt = -1, maxActive = 0, overlap = false, outOfBounds = false, maxR = 0, t = 0;
     while (t < 60000 && d.state === 'playing') {
       d.advance(100); t += 100;
-      const live = d.bombs.filter((b) => b.active && b.timer > 0);
+      const live = d.bombs.filter((b) => b.active && b.timer > 0 && !b.owner);
       if (live.length && firstAt < 0) firstAt = t;
       maxActive = Math.max(maxActive, live.length);
       for (const b of live) {
@@ -504,97 +520,12 @@ console.log('\nPhases & Boredom');
 }
 
 // ---------------------------------------------------------------------------
-console.log('\nStarting-phase selection');
+console.log('\nNo starting-phase selection');
 {
   const { page, ctx, errors } = await newPage();
-  const val = () => page.evaluate(() => document.querySelector('.ag-overlay.ag-show .ag-rs-val b')?.textContent);
-  await page.click('.ag-pick[data-color="yellow"]');
-  const s1 = await page.evaluate(() => ({ screen: G.debug.screen, start: G.debug.startRound }));
-  check('choosing a color opens the round selector', s1.screen === 'ready' && (await val()) === '1' && s1.start === 1, s1);
-  await page.click('[data-step="-1"]', { force: true });
-  check('cannot go below Round 1 (minus disabled)', (await val()) === '1' && await page.evaluate(() => document.querySelector('[data-step="-1"]').disabled));
-  await page.click('[data-step="1"]'); await page.click('[data-step="1"]'); await page.click('[data-step="1"]');
-  check('+ raises the starting round', (await val()) === '4');
-  await page.keyboard.press('ArrowRight');
-  check('arrow keys adjust the round', (await val()) === '5');
-  await page.keyboard.press('ArrowLeft');
-  const info = await page.evaluate(() => document.querySelector('.ag-rs-info').textContent);
-  check('selector shows the phase conditions', /Boredom/.test(info) && /Rivals: /.test(info), info);
-  // hold to repeat
-  const plus = await page.locator('[data-step="1"]').boundingBox();
-  await page.mouse.move(plus.x + plus.width / 2, plus.y + plus.height / 2);
-  await page.mouse.down(); await page.waitForTimeout(2200); await page.mouse.up();
-  const held = +(await val());
-  check('holding + repeats up to Phase 10', held === 10, held);
-  await page.evaluate(() => G.debug.setStartRound(4));
-  await page.click('[data-act="start"]');
-  const st = await page.evaluate(() => { const d = G.debug; const want = d.roundSettings(4); return { round: d.round, state: d.state, ai: d.settings.aiLevel, tick: d.tickMs, bombs: JSON.stringify(d.settings.bombs), want: { ai: want.aiLevel, tick: want.tickMs, bombs: JSON.stringify(want.bombs) }, color: d.snakes.find((x) => x.isHuman).color }; });
-  check('PLAY starts on the chosen round', st.round === 4 && st.state === 'countdown', st);
-  check('chosen round uses exactly the natural-progression settings', st.ai === st.want.ai && st.tick === st.want.tick && st.bombs === st.want.bombs, st);
-  check('HUD shows the chosen phase', (await page.textContent('.ag-phase b')) === '4');
-
-  // natural progression from a chosen start
-  const nxt = await page.evaluate(() => {
-    const d = G.debug; d.skipCountdown();
-    const y = d.snakes[2]; y.invMs = 1e9;
-    for (let i = 0; i < d.settings.goal; i++) d.collectScore();
-    const stillHere = d.round;
-    d.action('advance');
-    return { stillHere, round: d.round, ai: d.settings.aiLevel, want: d.roundSettings(5).aiLevel, tick: d.tickMs, wantTick: d.roundSettings(5).tickMs, state: d.state };
-  });
-  check('a chosen start progresses like normal (goal, then ENTER → next phase)', nxt.stillHere === 4 && nxt.state === 'playing' && nxt.round === 5 && nxt.ai === nxt.want && nxt.tick === nxt.wantTick, nxt);
-
-  // death -> game over -> picker defaults to 1, color kept, clean start
-  const death = await page.evaluate(() => {
-    const d = G.debug; d.skipCountdown();
-    d.spawnBomb(20, 13, 4, 3000);
-    const y = d.snakes[2]; y.lives = 1; y.invMs = 0; y.shotCd = 0;
-    while (y.body.length < 4) y.body.push({ ...y.body[y.body.length - 1] });
-    (y.freeFireMs = 1e6, d.fire(y));
-    d.setBody(y, [[10, 0], [9, 0], [8, 0]], 0); d.tick();
-    d.advance(50);
-    return { screen: d.screen, start: d.startRound, shown: document.querySelector('.ag-overlay.ag-show .ag-rs-val b')?.textContent, firstBtn: document.querySelector('.ag-overlay.ag-show .ag-btn')?.textContent };
-  });
-  check('dying shows Game Over with the round selector', death.screen === 'out' && death.shown === '1', death);
-  check('Game Over selector defaults to Round 1 (not the round you died on)', death.start === 1, death);
-  check('PLAY is the primary Game Over action', death.firstBtn === 'PLAY', death);
-  await page.click('.ag-overlay.ag-show [data-step="1"]');
-  await page.click('.ag-overlay.ag-show [data-act="newgame"]');
-  const fresh = await page.evaluate(() => { const d = G.debug; return { round: d.round, state: d.state, color: d.snakes.find((x) => x.isHuman).color, lives: d.snakes.map((x) => x.lives), lens: d.snakes.map((x) => x.body.length), bombs: d.bombs.filter((b) => b.active).length, shots: d.shots.filter((x) => x.active).length, power: d.powerAvailable, ai: d.settings.aiLevel, tick: d.tickMs, wantAi: d.roundSettings(2).aiLevel, wantTick: d.roundSettings(2).tickMs, bombTimer: d.bombTimer, inv: d.snakes.map((x) => x.invMs) }; });
-  check('restart keeps the character color', fresh.color === 'yellow', fresh);
-  check('restart on the chosen round (2) with its settings', fresh.round === 2 && fresh.state === 'countdown' && fresh.ai === fresh.wantAi && fresh.tick === fresh.wantTick, fresh);
-  check('nothing carries over (lives, bodies, bombs, shots, power-up, timers)', fresh.lives.every((l) => l === 4) && fresh.lens.every((l) => l === 3) && fresh.bombs === 0 && fresh.shots === 0 && fresh.power && fresh.bombTimer >= 5000 && fresh.inv.every((v) => v === 0), fresh);
-
-  // pause state never carries over
-  const pz = await page.evaluate(() => { const d = G.debug; d.skipCountdown(); d.pause(); d.action('quit'); d.chooseColor('yellow'); d.action('start'); return { state: d.state, round: d.round }; });
-  check('pause state does not carry into a new run', pz.state === 'countdown' && pz.round === 1, pz);
-
-  // loss via watching -> final screen also has the picker at 1
-  const watch = await page.evaluate(() => {
-    const d = G.debug; d.setStartRound(3); d.action('start'); d.skipCountdown();
-    const y = d.snakes[2]; y.lives = 1; y.invMs = 0; d.setBody(y, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50);
-    d.action('watch');
-    const [r, b, , g] = d.snakes; [b, g].forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; }); r.invMs = 1e9;
-    d.advance(1500);
-    return { screen: d.screen, start: d.startRound, shown: document.querySelector('.ag-overlay.ag-show .ag-rs-val b')?.textContent };
-  });
-  check('final Game Over after watching also defaults to Round 1', watch.screen === 'over' && watch.start === 1 && watch.shown === '1', watch);
-  await page.screenshot({ path: join(shots, 'gameover-picker.png') });
-  await page.evaluate(() => { G.debug.action('select'); G.debug.chooseColor('blue'); G.debug.setStartRound(6); });
-  await page.screenshot({ path: join(shots, 'round-select.png') });
-  check('no runtime errors (round selection)', errors.length === 0, errors);
-  await ctx.close();
-}
-{
-  const { page, ctx, errors } = await newPage({ ...devices['iPhone 13'] });
-  await page.tap('.ag-pick[data-color="red"]');
-  await page.tap('[data-step="1"]'); await page.tap('[data-step="1"]');
-  const v = await page.evaluate(() => G.debug.startRound);
-  await page.screenshot({ path: join(shots, 'iphone-round-select.png') });
-  await page.tap('[data-act="start"]');
-  const r = await page.evaluate(() => G.debug.round);
-  check('iPhone: tap − / + and PLAY works', v === 3 && r === 3, { v, r });
-  check('iPhone: no runtime errors', errors.length === 0, errors);
+  const none = await page.evaluate(() => { const d = G.debug; d.chooseColor('red'); return { round: d.round, picker: !!document.querySelector('[data-step], .ag-roundsel'), state: d.state }; });
+  check('no phase picker anywhere; color goes straight to Phase 1', none.round === 1 && !none.picker && none.state === 'countdown', none);
+  check('no runtime errors (no picker)', errors.length === 0, errors);
   await ctx.close();
 }
 
@@ -602,10 +533,9 @@ console.log('\nStarting-phase selection');
 console.log('\nPhases, scoring & power-ups');
 {
   const { page, ctx, errors } = await newPage();
-  await page.click('.ag-pick[data-color="red"]');
   const noSlider = await page.evaluate(() => !document.querySelector('.ag-mode, .ag-slider') && !/EASY|MEDIUM|HARD/.test(document.querySelector('.ag-overlay').innerText));
   check('difficulty selection is gone', noSlider);
-  await page.click('[data-act="start"]');
+  await page.click('.ag-pick[data-color="red"]');
   await page.waitForTimeout(3300);
   const p1 = await page.evaluate(() => {
     const d = G.debug;
@@ -666,16 +596,27 @@ console.log('\nPhases, scoring & power-ups');
   const ringUp = await page.evaluate(() => { const d = G.debug; d.setNoAI(false); for (let i = 0; i < 60; i++) d.tick(); let underSnake = false; for (const s of d.snakes) for (const b of s.body) if (d.OBSTACLE[b.y * 41 + b.x]) underSnake = true; return { cells: Array.from(d.OBSTACLE).filter(Boolean).length, mask: Array.from(d.RING_MASK).filter(Boolean).length, underSnake }; });
   check('the ring rises in Phase 2 without trapping anyone', ringUp.cells === ringUp.mask && !ringUp.underSnake, ringUp);
 
-  // knocking out every rival doesn't end the phase; they come back
+  // permanent elimination within a phase; eliminating all three completes the phase
   const ko = await page.evaluate(() => {
-    const d = G.debug; const [red, blue, yellow, green] = d.snakes; red.invMs = 1e9;
-    [blue, yellow, green].forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; });
+    const d = G.debug; const [red, blue, yellow, green] = d.snakes; red.invMs = 1e9; d.setNoAI(true);
+    const out = {};
+    out.before = d.canAdvance();
+    blue.lives = 1; blue.invMs = 0; d.setBody(blue, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(3000);
+    out.oneOut = { state: blue.state, lives: blue.lives, can: d.canAdvance(), dots: document.querySelectorAll('.ag-rgroup')[0].querySelectorAll('i:not(.ag-lost)').length };
+    [yellow, green].forEach((s) => { d.freeze(s); s.lives = 0; s.state = 'out'; });
     d.advance(300);
-    const mid = { round: d.round, rivals: [blue, yellow, green].map((s) => s.state) };
-    d.advance(d.BALANCE.rivalReturnMs + 500);
-    return { mid, back: [blue, yellow, green].map((s) => s.state + ':' + s.lives) };
+    out.all = { round: d.round, can: d.canAdvance(), spores: d.phaseSpores, notice: document.querySelector('.ag-notice.ag-show')?.innerText.replace(/\s+/g, ' ').trim() };
+    d.advance(8000);
+    out.stillOut = [blue, yellow, green].map((s) => s.state + ':' + s.lives);
+    d.action('advance');
+    out.next = { round: d.round, rivals: [blue, yellow, green].map((s) => s.state + ':' + s.lives) };
+    d.setNoAI(false);
+    return out;
   });
-  check('all rivals out: phase continues, rivals return', ko.mid.round === 2 && ko.back.every((r) => r === 'alive:4'), ko);
+  check('a rival with 0 lives stays out (no respawn) and its dots empty', ko.oneOut.state === 'out' && ko.oneOut.lives === 0 && ko.oneOut.dots === 0 && !ko.oneOut.can, ko.oneOut);
+  check('eliminating all three rivals completes the phase (any spore count)', !ko.before && ko.all.can && ko.all.spores < 30 && ko.all.notice === 'PHASE 2 COMPLETE! PRESS ENTER TO ADVANCE', ko.all);
+  check('eliminated rivals stay out while you wait', ko.stillOut.every((r) => r === 'out:0'), ko.stillOut);
+  check('next phase brings all three rivals back', ko.next.round === 3 && ko.next.rivals.every((r) => r === 'alive:4'), ko.next);
 
   // goals per phase and the endless final phase
   const goals = await page.evaluate(() => { const d = G.debug; const g = []; for (let r = 1; r <= 12; r++) g.push(d.roundSettings(r).goal); return g.map((x) => (Number.isFinite(x) ? x : 'inf')); });
@@ -896,15 +837,12 @@ console.log('\nPhases, scoring & power-ups');
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(shots, 'powerups.png') });
 
-  // game over shows the score; picker capped at 10
-  const go = await page.evaluate(() => { const d = G.debug; d.action('quit'); d.chooseColor('yellow'); d.setStartRound(4); d.action('start'); d.skipCountdown(); for (let i = 0; i < 7; i++) d.collectScore(); const y = d.snakes[2]; y.lives = 1; y.invMs = 0; y.immuneMs = 0; d.setBody(y, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); return { screen: d.screen, start: d.startRound, text: document.querySelector('.ag-overlay.ag-show').innerText }; });
-  check('Game Over shows the final score and phase', go.screen === 'out' && /Score 7/.test(go.text) && /Phase 4/.test(go.text) && go.start === 1, go);
-  await page.evaluate(() => G.debug.setStartRound(50));
-  const cap = await page.evaluate(() => ({ v: G.debug.startRound, plusOff: document.querySelector('.ag-overlay.ag-show [data-step="1"]').disabled }));
-  check('starting-phase picker stops at Phase 10', cap.v === 10 && cap.plusOff, cap);
+  // game over shows the score; no phase picker; restart is Phase 1 with the same color
+  const go = await page.evaluate(() => { const d = G.debug; d.action('quit'); d.chooseColor('yellow'); d.setRound(4); d.startMatch(); d.skipCountdown(); for (let i = 0; i < 7; i++) d.collectScore(); const y = d.snakes[2]; y.lives = 1; y.invMs = 0; y.immuneMs = 0; d.setBody(y, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); return { screen: d.screen, text: document.querySelector('.ag-overlay.ag-show').innerText, picker: !!document.querySelector('.ag-overlay.ag-show .ag-roundsel, .ag-overlay.ag-show [data-step]') }; });
+  check('Game Over shows the final score and phase, with no phase picker', go.screen === 'out' && /Score 7/.test(go.text) && /Phase 4/.test(go.text) && !go.picker, go);
   await page.click('.ag-overlay.ag-show [data-act="newgame"]');
-  const st10 = await page.evaluate(() => { const d = G.debug; d.skipCountdown(); return { round: d.round, score: d.totalScore, notice: document.querySelector('.ag-notice.ag-show')?.innerText.replace(/\s+/g, ' ').trim() }; });
-  check('starting on Phase 10 works (score reset, final notice)', st10.round === 10 && st10.score === 0 && st10.notice === 'FINAL PHASE SURVIVE AS LONG AS YOU CAN', st10);
+  const re = await page.evaluate(() => { const d = G.debug; return { round: d.round, score: d.totalScore, color: d.snakes.find((s) => s.isHuman).color, state: d.state, lives: d.snakes.map((s) => s.lives), bombs: d.bombs.filter((b) => b.active).length, tick: d.tickMs }; });
+  check('PLAY AGAIN restarts at Phase 1 with the same color, all reset', re.round === 1 && re.score === 0 && re.color === 'yellow' && re.state === 'countdown' && re.lives.every((l) => l === 4) && re.bombs === 0 && re.tick === 135, re);
 
   // head size + solid color
   const head = await page.evaluate(() => G.debug.BALANCE.headScale);
@@ -986,12 +924,12 @@ console.log('\nUI, branding, input & layout');
   const txt = await page.evaluate(() => document.body.innerText);
   check('no branding text visible', !/mushmash|roots|shroom/i.test(txt), txt.slice(0, 200));
   // real click on a color, then keyboard
+  const home = await page.evaluate(() => ({ text: document.querySelector('.ag-overlay.ag-show').innerText.replace(/\s+/g, ' ').trim(), picks: document.querySelectorAll('.ag-pick').length, extra: document.querySelectorAll('.ag-overlay.ag-show .ag-rules, .ag-overlay.ag-show .ag-roundsel, .ag-overlay.ag-show .ag-keys, .ag-overlay.ag-show .ag-sub').length }));
+  check('home screen: just "Choose your color" and the four colors', home.picks === 4 && home.extra === 0 && /^Choose your color/.test(home.text) && !/arrow|space|phase|power|spore/i.test(home.text), home);
   await page.click('.ag-pick[data-color="blue"]');
-  await page.screenshot({ path: join(shots, 'desktop-ready.png') });
-  await page.keyboard.press('Enter');
   await page.waitForTimeout(3300);
-  const st = await page.evaluate(() => ({ state: G.debug.state, human: G.debug.snakes.find((s) => s.isHuman).color }));
-  check('click to pick + Enter to start -> playing', st.state === 'playing' && st.human === 'blue', st);
+  const st = await page.evaluate(() => ({ state: G.debug.state, human: G.debug.snakes.find((s) => s.isHuman).color, round: G.debug.round }));
+  check('clicking a color starts Phase 1 immediately', st.state === 'playing' && st.human === 'blue' && st.round === 1, st);
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(300);
   const dir = await page.evaluate(() => G.debug.snakes[1].dir);
@@ -1004,10 +942,10 @@ console.log('\nUI, branding, input & layout');
   await page.waitForTimeout(400);
   await page.keyboard.press('Space');
   await page.waitForTimeout(150);
-  const lenBefore = await page.evaluate(() => { const b = G.debug.snakes[1]; b.shotCd = 0; return b.body.length; });
+  const lenBefore = await page.evaluate(() => { const b = G.debug.snakes[1]; b.shotCd = 0; G.debug.shots.forEach((s) => (s.active = false)); return b.body.length; });
   await page.keyboard.press('Space');
-  const lenAfter = await page.evaluate(() => G.debug.snakes[1].body.length);
-  check('Space: C activates, then Space fires', lenAfter === lenBefore - 1, { lenBefore, lenAfter });
+  const after = await page.evaluate(() => ({ len: G.debug.snakes[1].body.length, shots: G.debug.shots.filter((s) => s.active && s.owner.color === 'blue').length }));
+  check('Space: C activates, then Space fires (no length cost)', after.shots === 1 && after.len === lenBefore, { lenBefore, after });
   await page.waitForTimeout(2500);
   await page.screenshot({ path: join(shots, 'desktop-play.png') });
   await page.keyboard.press('KeyP');
@@ -1038,9 +976,8 @@ for (const [name, dev] of [['iphone-portrait', devices['iPhone 13']], ['iphone-l
   const { page, ctx, errors } = await newPage({ ...dev });
   const tm = await page.evaluate(() => document.querySelector('.ag-root').classList.contains('ag-touchmode'));
   check(`${name}: touch controls auto-enabled`, tm);
+  await page.screenshot({ path: join(shots, `${name}-home.png`) });
   await page.tap('.ag-pick[data-color="green"]');
-  await page.screenshot({ path: join(shots, `${name}-ready.png`) });
-  await page.tap('[data-act="start"]');
   await page.waitForTimeout(3400);
   const lay = await page.evaluate(() => {
     const c = document.querySelector('.ag-canvas').getBoundingClientRect();
@@ -1066,10 +1003,10 @@ for (const [name, dev] of [['iphone-portrait', devices['iPhone 13']], ['iphone-l
   await page.tap('.ag-fire');
   const act = await page.evaluate(() => ({ ff: G.debug.snakes[3].freeFireMs > 0, ui: document.querySelector('.ag-inv').innerText }));
   await page.waitForTimeout(100);
-  await page.evaluate(() => { G.debug.snakes[3].shotCd = 0; });
+  await page.evaluate(() => { G.debug.snakes[3].shotCd = 0; G.debug.shots.forEach((s) => (s.active = false)); });
   await page.tap('.ag-fire');
-  const l1 = await page.evaluate(() => G.debug.snakes[3].body.length);
-  check(`${name}: ACTION button uses the power-up, then shoots`, act.ff && l1 === l0 - 1 && /TAP ACTION TO FIRE/.test(act.ui), { l0, l1, act });
+  const l1 = await page.evaluate(() => ({ len: G.debug.snakes[3].body.length, shots: G.debug.shots.filter((s) => s.active && s.owner.color === 'green').length }));
+  check(`${name}: ACTION button uses the power-up, then shoots`, act.ff && l1.shots === 1 && /TAP ACTION TO FIRE/.test(act.ui), { l0, l1, act });
   await page.waitForTimeout(600);
   await page.screenshot({ path: join(shots, `${name}-play.png`) });
   check(`${name}: no runtime errors`, errors.length === 0, errors);
