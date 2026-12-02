@@ -1235,6 +1235,82 @@ console.log('\nOpening, secret shortcut, Game Over & spectating');
 }
 
 // ---------------------------------------------------------------------------
+console.log('\nSecret shortcut: all four powers (↓ ↓ ↓)');
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage(); const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+  const st = () => page.evaluate(() => { const d = G.debug; const h = d.snakes.find((s) => s.isHuman); return { screen: d.screen, state: d.state, round: d.round, prog: d.secretProgress, inv: h ? h.inv.join('') : '', color: h && h.color }; });
+  const die = () => page.evaluate(() => { const d = G.debug; const h = d.snakes.find((s) => s.isHuman); h.lives = 1; h.invMs = 0; h.immuneMs = 0; d.setBody(h, [[10, 0], [9, 0], [8, 0]], 0); d.tick(); d.advance(50); });
+  const down3 = async () => { for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown'); };
+  await page.goto(loadingUrl); await page.waitForTimeout(500);
+  await down3();
+  check('↓ ↓ ↓ does nothing on the loading screen', (await st()).screen === 'loading');
+  await page.keyboard.press('Enter');
+  await down3();
+  check('↓ ↓ ↓ needs a mushroom selected first', (await st()).state === 'select');
+  await page.keyboard.press('2');
+  await page.keyboard.down('ArrowDown'); await page.keyboard.down('ArrowDown'); await page.keyboard.down('ArrowDown'); await page.keyboard.down('ArrowDown'); await page.keyboard.up('ArrowDown');
+  const held = await st();
+  check('holding ↓ counts as one press (no start)', held.state === 'select' && held.prog === 1, held);
+  await page.keyboard.press('KeyX');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowLeft');
+  check('a broken sequence resets and does not start', (await st()).state === 'select' && (await st()).prog === 0);
+  const hiddenText = await page.evaluate(() => document.body.innerText);
+  check('neither shortcut is shown anywhere', !/↓|↑|ArrowDown|cheat|secret/i.test(hiddenText));
+  const sy = await page.evaluate(() => scrollY);
+  await down3();
+  const g = await page.evaluate(() => { const d = G.debug; const h = d.snakes.find((s) => s.isHuman); return { round: d.round, state: d.state, color: h.color, inv: h.inv.join(''), ai: d.snakes.filter((s) => !s.isHuman).map((s) => s.inv.length), lives: d.snakes.map((s) => s.lives), lens: d.snakes.map((s) => s.body.length), score: d.totalScore, spores: d.phaseSpores, tick: d.tickMs, want: d.roundSettings(1).tickMs, ring: d.settings.ring, music: d.AudioMgr.musicState(), prog: d.secretProgress, immune: h.immuneMs, ff: h.freeFireMs, speed: h.speedMs }; });
+  check('↓ ↓ ↓ after picking starts Phase 1 at once, with that color', g.round === 1 && g.state === 'countdown' && g.color === 'blue' && g.prog === 0, g);
+  check('the player starts with A, B, C, D (in order), nothing active yet', g.inv === 'ABCD' && !g.immune && !g.ff && !g.speed, g);
+  check('rivals get nothing extra', g.ai.every((n) => n === 0), g);
+  check('everything else is a normal Phase 1 (4 lives, length 3, score 0, speed, music)', g.lives.every((l) => l === 4) && g.lens.every((l) => l === 3) && g.score === 0 && g.spores === 0 && g.tick === g.want && !g.ring && g.music === 'playing', g);
+  check('arrow keys never scroll the page', sy === 0 && (await page.evaluate(() => scrollY)) === 0);
+  await page.evaluate(() => G.debug.skipCountdown());
+  await page.waitForTimeout(100);
+  const ui = await page.evaluate(() => ({ ready: document.querySelector('.ag-inv .ag-ready img')?.getAttribute('alt'), queued: Array.from(document.querySelectorAll('.ag-inv .ag-queued img')).map((i) => i.getAttribute('alt')).join(''), text: document.querySelector('.ag-inv .ag-invtext b')?.textContent, srcs: Array.from(document.querySelectorAll('.ag-inv img')).map((i) => i.getAttribute('src')) }));
+  check('the four supplied mushrooms show beneath the board, A highlighted as next', ui.ready === 'A' && ui.queued === 'BCD' && /^A · INVINCIB/.test(ui.text) && ui.srcs.every((x) => /Mushroom%20Power-Ups\/[ABCD]\.svg|^data:/.test(x)), ui);
+  // use them one by one with Space
+  const use = async () => { await page.waitForTimeout(450); await page.keyboard.press('Space'); await page.waitForTimeout(60); };
+  const h = () => page.evaluate(() => { const d = G.debug; d.setNoAI(true); const h = d.snakes.find((s) => s.isHuman); return { inv: h.inv.join(''), immune: h.immuneMs, ff: h.freeFireMs, speed: h.speedMs, traps: d.bombs.filter((b) => b.active && b.trap && b.color === h.color).length, shots: d.shots.filter((x) => x.active && x.owner === h).length, len: h.body.length }; });
+  await page.evaluate(() => { const d = G.debug; d.setNoAI(true); d.powerupTimer = 1e9; d.bombTimer = 1e9; d.snakes.filter((s) => !s.isHuman).forEach((s) => d.freeze(s)); });
+  await use(); const a = await h();
+  await use(); const a2 = await h();
+  check('Space uses A first (invincible); Space again during A does not burn B', a.immune > 0 && a.inv === 'BCD' && a2.inv === 'BCD', { a, a2 });
+  await page.evaluate(() => { const d = G.debug; const h = d.snakes.find((s) => s.isHuman); d.advance(d.BALANCE.abilities.A.durationMs + 100); d.setBody(h, [[20, 20], [21, 20], [22, 20]], 3); });
+  await use(); const b = await h();
+  check('then B: a trap in the player color', b.traps === 1 && b.inv === 'CD', b);
+  await use(); const c = await h();
+  await use(); await use(); const c2 = await h();
+  check('then C: Free Fire; Space fires and keeps D stored', c.ff > 0 && c.inv === 'D' && c2.inv === 'D' && c2.shots >= 1 && c2.len === 3, { c, c2 });
+  await page.evaluate(() => { const d = G.debug; const h = d.snakes.find((s) => s.isHuman); d.advance(d.BALANCE.abilities.C.durationMs + 100); d.setBody(h, [[20, 10], [21, 10], [22, 10]], 3); });
+  await use(); const dd = await h();
+  check('then D: Speed Boost; the inventory is empty after one use each', dd.speed > 0 && dd.inv === '', dd);
+  await page.evaluate(() => { const d = G.debug; d.advance(d.BALANCE.abilities.D.durationMs + 100); });
+  await use(); const after = await h();
+  check('no extra uses (nothing left to activate)', after.inv === '' && !after.immune && !after.ff && !after.speed, after);
+  // next phase does not refill; Game Over -> RESTART gives a normal Phase 1
+  await page.evaluate(() => { const d = G.debug; for (let i = 0; i < 15; i++) d.collectScore(); d.action('advance'); });
+  check('advancing to Phase 2 does not refill the powers', (await st()).round === 2 && (await st()).inv === '');
+  await page.evaluate(() => { const d = G.debug; d.skipCountdown(); });
+  await die(); await page.waitForTimeout(200);
+  await page.click('.ag-overlay.ag-show [data-act="newgame"]');
+  const rs = await st();
+  check('RESTART after the shortcut is a normal Phase 1 (no free powers)', rs.round === 1 && rs.inv === '' && rs.color === 'blue', rs);
+  // the Red Castle shortcut still works, and the two don't interfere
+  await page.evaluate(() => G.debug.goToTitle()); await page.waitForTimeout(500);
+  await page.keyboard.press('Enter'); await page.keyboard.press('4');
+  for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(k);
+  const rc = await st();
+  check('↑ ↓ ← → still starts Phase 10, with no free powers', rc.round === 10 && rc.inv === '' && rc.color === 'green', rc);
+  await page.evaluate(() => G.debug.goToTitle()); await page.waitForTimeout(500);
+  await page.keyboard.press('Enter'); await page.keyboard.press('3'); await page.keyboard.press('Enter');
+  const en = await st();
+  check('Enter still starts a normal Phase 1', en.round === 1 && en.inv === '' && en.state === 'countdown', en);
+  check('no runtime errors (↓ ↓ ↓ shortcut)', errors.length === 0, errors);
+  await ctx.close();
+}
+
+// ---------------------------------------------------------------------------
 console.log('\nAudio');
 {
   const { page, ctx, errors } = await newPage();

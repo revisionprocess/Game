@@ -97,7 +97,7 @@ It finishes on its own and then the game is silent. Rules:
 - **Spectating:**
   - The sayings rotate below the board every 3 s.
   - When the competition ends you're taken back to the loading screen. It doesn't start a new game on its own.
-- *(Developer note, not shown in the game:)* there is a hidden shortcut on the character-selection screen, used after a mushroom is selected. It is set by `SECRET_SEQUENCE` / `SECRET_PHASE`. It only lasts for that game, and nothing is saved.
+- *(Developer note, not shown in the game:)* there are hidden shortcuts on the character-selection screen, used after a mushroom is selected. They're all defined in one table, `SECRET_CODES` (keys, starting phase, optional starting power-ups); add an entry to add another. One goes straight to Phase 10. The other starts a normal Phase 1 with one each of A, B, C and D in the player's inventory (used in order with Space, one use each; rivals get nothing). Each lasts only for the game it started: Restart and new games are normal, the powers are never refilled, and nothing is saved.
 
 ## Phases & scoring
 There are exactly 10 phases. Each one has its own spore goal, and its counter starts at 0:

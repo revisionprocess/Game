@@ -890,8 +890,16 @@
   const GAMEOVER_QUOTE_BOX = { left: 7, right: 7, top: 87.5, bottom: 2, bg: '#231f20' };
   const LOADING_MS = 0;                    // 0 = the loading screen waits for Enter/Return (or a tap). >0 = also moves on after this many ms
   // A secret shortcut, entered on the loading screen only (arrow keys, in order). Not shown anywhere.
-  const SECRET_SEQUENCE = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-  const SECRET_PHASE = 10;
+  // Hidden shortcuts, typed on the character-selection screen after a mushroom is picked. Not shown anywhere.
+  // Each entry: the arrow keys in order, the phase to start, and (optionally) power-ups the player starts with.
+  // Add a new entry here to add another shortcut.
+  const SECRET_CODES = [
+    { id: 'redCastle', keys: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'], phase: 10 },
+    { id: 'allPowers', keys: ['ArrowDown', 'ArrowDown', 'ArrowDown'], phase: 1, inventory: ['A', 'B', 'C', 'D'] }
+  ];
+  const SECRET_KEYS = new Set(SECRET_CODES.flatMap((c) => c.keys));
+  const SECRET_SEQUENCE = SECRET_CODES[0].keys;   // (kept for reference: the Red Castle code)
+  const SECRET_PHASE = SECRET_CODES[0].phase;
 
   const SCRIPT_SRC = (document.currentScript && document.currentScript.src) || '';
   function resolveAssetBase(explicit) {
@@ -1235,7 +1243,9 @@
     let loadingStart = 0;
     let wisdomEl = null, wisdomIdx = -1, wisdomAt = 0, wisdomPhase = 0;
     let gameOverMusicDone = false;     // Game Over plays Ode to Joy once per game
-    let secretProgress = 0;            // how much of SECRET_SEQUENCE has been typed (loading screen only)
+    let secretProgress = 0;            // furthest any shortcut has been typed (for display/debug)
+    const secretProg = SECRET_CODES.map(() => 0);   // per-shortcut progress, tracked independently
+    let pendingStartInv = null;        // power-ups the player starts the next game with (shortcut only, one game)
     let secretArmed = false;           // (legacy) no longer used: the code now needs a color picked first
     let pickedColor = null;            // color highlighted on the character-selection screen (not started yet)
     let selectEnteredAt = 0;           // guards against one Enter press going through two screens
@@ -1548,13 +1558,13 @@
       if (act === 'start') { startRun(1); return; }
       if (act === 'select' || act === 'quit') { if (state === 'paused' || act === 'quit') AudioMgr.stopMusic(); setPausedUI(false); newRun(); state = 'select'; resetMatchVisuals(); showScreen('select'); return; }
       if (act === 'resume') { resume(); return; }
-      if (act === 'newgame' || act === 'again') { secretArmed = false; secretProgress = 0; startRun(1); return; }   // Restart: Phase 1, same color
+      if (act === 'newgame' || act === 'again') { secretArmed = false; resetSecrets(); pendingStartInv = null; startRun(1); return; }   // Restart: Phase 1, same color
       if (act === 'watch') { if (state === 'playing' && rivalsLeft() >= 2) { watching = true; showScreen(null); } return; }
       if (act === 'advance') { if (canAdvanceManually()) advancePhase(); return; }
     }
 
     function gameOverMusic() {
-      secretArmed = false; secretProgress = 0;   // the shortcut only lasts for the game it started
+      secretArmed = false; resetSecrets(); pendingStartInv = null;   // the shortcut only lasts for the game it started
       gameOverQuote = pickWisdom();              // one saying, kept for this whole Game Over screen
       if (gameOverMusicDone || autopilot) return;
       gameOverMusicDone = true;
@@ -1565,7 +1575,7 @@
       if (state !== 'loading') return;
       if (global.performance && global.performance.now() < loadingReadyAt) return;   // not ready yet
       AudioMgr.unlock();
-      secretProgress = 0;
+      resetSecrets();
       pickedColor = selectedColor;     // a previous choice stays highlighted
       state = 'select';
       selectEnteredAt = global.performance ? global.performance.now() : 0;
@@ -1576,7 +1586,7 @@
     // Character selection: highlight a color (doesn't start). Changing it clears a half-typed secret.
     function pickColor(color) {
       if (state !== 'select' || !PAL[color]) return;
-      if (color !== pickedColor) secretProgress = 0;
+      if (color !== pickedColor) resetSecrets();
       pickedColor = color;
       showScreen('select');
     }
@@ -1589,7 +1599,7 @@
     function goToTitle() {
       setPausedUI(false);
       watching = false;
-      secretProgress = 0;
+      resetSecrets();
       secretArmed = false;
       newRun();
       resetMatchVisuals();
@@ -1601,18 +1611,24 @@
     }
 
     // ↑ ↓ ← → on the loading screen. Repeats from a held key are ignored; a wrong key resets (it may start a new try).
+    function resetSecrets() { secretProgress = 0; secretProg.fill(0); }
     function secretKey(code) {
-      if (state !== 'select' || !pickedColor) { secretProgress = 0; return false; }
-      if (code === SECRET_SEQUENCE[secretProgress]) secretProgress++;
-      else secretProgress = code === SECRET_SEQUENCE[0] ? 1 : 0;
-      if (secretProgress < SECRET_SEQUENCE.length) return false;
-      secretProgress = 0;
+      if (state !== 'select' || !pickedColor) { resetSecrets(); return false; }
+      let hit = null;
+      SECRET_CODES.forEach((c, i) => {
+        if (code === c.keys[secretProg[i]]) secretProg[i]++;
+        else secretProg[i] = code === c.keys[0] ? 1 : 0;
+        if (!hit && secretProg[i] >= c.keys.length) hit = c;
+      });
+      secretProgress = Math.max(...secretProg);
+      if (!hit) return false;
+      resetSecrets();
       AudioMgr.unlock();
-      chooseColor(pickedColor, SECRET_PHASE);    // straight into the Red Castle with the highlighted color
+      chooseColor(pickedColor, hit.phase, hit.inventory);   // start at once with the highlighted color
       return true;
     }
 
-    function chooseColor(color, phase) {
+    function chooseColor(color, phase, startInv) {
       if (!PAL[color]) return;
       pickedColor = color;
       selectedColor = color;
@@ -1621,8 +1637,9 @@
       for (const s of snakes) s.isHuman = s.color === color;
       updateHud();
       secretArmed = false;
-      secretProgress = 0;
-      startRun(phase || 1);            // Phase 1 (or the secret Phase 10)
+      resetSecrets();
+      pendingStartInv = startInv ? startInv.slice() : null;
+      startRun(phase || 1);            // Phase 1 (or a shortcut's phase)
     }
 
     function difficulty() {
@@ -1793,6 +1810,8 @@
       spaceHeld = false;
       activationLock = 0;
       for (const s of snakes) { s.immuneMs = 0; s.foldTicks = 0; s.inv.length = 0; s.freeFireMs = 0; s.speedMs = 0; s.boostAcc = 0; s.bombHoldMs = 0; }
+      // ↓ ↓ ↓ shortcut: the player (only) starts this one game with the given power-ups, in order. Used once, never refilled.
+      if (pendingStartInv) { const hs = snakes.find((x) => x.isHuman); if (hs) hs.inv.push(...pendingStartInv); pendingStartInv = null; }
       setObstaclesImmediate();
       winner = null;
       endTimer = -1;
@@ -3896,10 +3915,10 @@
       }
       if (state === 'select') {
         const code = e.code, k = e.key;
-        if (SECRET_SEQUENCE.includes(code)) { e.preventDefault(); if (!e.repeat) secretKey(code); return; }
+        if (SECRET_KEYS.has(code)) { e.preventDefault(); if (!e.repeat) secretKey(code); return; }
         if (code === 'Enter' || code === 'NumpadEnter') { e.preventDefault(); if (!e.repeat) beginFromSelect(); return; }
         if (k >= '1' && k <= '4') { if (!e.repeat) pickColor(COLORS[+k - 1]); return; }
-        if (!e.repeat) secretProgress = 0;          // any other key breaks the sequence
+        if (!e.repeat) resetSecrets();              // any other key breaks the sequence
         return;
       }
       const code = e.code;
