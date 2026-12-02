@@ -143,13 +143,44 @@ console.log('\nMechanics');
     let t = 0; while (t < 800 && blue.body.length === 11) { d.setBody(blue, cells, 2); d.advance(16); t += 16; }
     const body = blue.body.map((b) => b.x + ',' + b.y);
     const loose = d.spores.filter((sp) => sp.active && sp.color === 'blue' && sp.x === col && sp.y <= 7).map((sp) => sp.y).sort((a, b) => a - b);
+    const anySpores = d.spores.filter((sp) => sp.active && sp.x === col && sp.y <= 7).length;
     const shotsLeft = d.shots.filter((s) => s.active).length;
-    return { len: blue.body.length, body, lives: blue.lives, loose, shotsLeft, t };
+    return { len: blue.body.length, body, lives: blue.lives, loose, anySpores, shotsLeft, t };
   });
   const keptYs = sev.body.map((b) => +b.split(',')[1]);
-  check('a body shot severs at the struck segment (head side kept)', sev.len >= 4 && sev.len <= 6 && keptYs.every((y) => y > 7) && sev.lives === 4 && sev.loose.includes(7), sev);
-  check('severed segments become loose spores of that color', sev.loose.length >= 5 && sev.loose.every((y) => y <= 7), sev.loose);
+  check('a body shot severs at the struck segment (head side kept)', sev.len >= 4 && sev.len <= 6 && keptYs.every((y) => y > 7) && sev.lives === 4, sev);
+  check('destroyed segments leave no spores behind', sev.loose.length === 0 && sev.anySpores === 0, sev);
   check('one projectile hits once (it disappears)', sev.shotsLeft === 0, sev);
+
+  // Free Fire destroys from the hit to the tail: 20 long, hit on segment 8 -> 7 left; near-tail hits take less
+  const ff = await page.evaluate(() => {
+    const d = G.debug; d.chooseColor('red'); d.setRound(1); d.startMatch(); d.skipCountdown(); d.setNoAI(true);
+    const [red, blue, yellow, green] = d.snakes; d.freeze(yellow); d.freeze(green); d.powerupTimer = 1e9;
+    const col = 30; const cells = []; for (let k = 0; k < 20; k++) cells.push([col, 24 - k]);   // head (30,24) .. tail (30,5)
+    const shoot = (row) => {
+      d.clearSpores(); d.shots.forEach((s) => (s.active = false));
+      red.invMs = 0; red.immuneMs = 0; d.setBody(red, cells, 0);
+      d.setBody(blue, [[22, row], [21, row], [20, row]], 1); blue.invMs = 0; blue.shotCd = 0; blue.freeFireMs = 1e6;
+      const blen = blue.body.length; d.fire(blue);
+      d.setBody(blue, [[3, 1], [2, 1], [1, 1]], 1);
+      let t = 0; while (t < 800 && red.body.length === 20) { d.setBody(red, cells, 0); d.advance(16); t += 16; }
+      const spores = d.spores.filter((sp) => sp.active && sp.x === col && sp.y <= row).length;
+      return { len: red.body.length, lives: red.lives, spores, shooterLen: blen };
+    };
+    for (let i = 0; i < 25; i++) d.collectScore();
+    const score0 = d.phaseSpores, total0 = d.totalScore;
+    const near = shoot(24 - 7);           // segment 8 from the head
+    const score1 = d.phaseSpores, total1 = d.totalScore;
+    const tail = shoot(24 - 17);          // segment 18
+    // the cut-off cells are empty: walking a head through them collects nothing
+    d.clearSpores(); d.setBody(blue, [[col - 1, 10], [col - 2, 10], [col - 3, 10]], 1); const bl = blue.body.length; d.advance(400);
+    return { near, tail, score0, score1, total0, total1, blueGrew: blue.body.length - bl, shotLeftSpores: d.spores.filter((sp) => sp.active).length };
+  });
+  check('Free Fire: 20 long, hit on segment 8 -> segments 1–7 kept, 8–20 destroyed, no life lost', ff.near.len === 7 && ff.near.lives === 4, ff.near);
+  check('destroyed segments never become spores', ff.near.spores === 0 && ff.tail.spores === 0, ff);
+  check('a hit near the head destroys more than one near the tail', ff.tail.len === 17 && (20 - ff.near.len) > (20 - ff.tail.len), ff);
+  check('getting shot never takes away earned score', ff.score1 === ff.score0 && ff.total1 === ff.total0, ff);
+  check('nothing to collect where the tail was', ff.blueGrew <= 0, ff);
 
   // projectile hitting a length-1 target costs a life
   const p1 = await page.evaluate(() => {

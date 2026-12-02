@@ -142,7 +142,7 @@ There are exactly 10 phases. Each one has its own spore goal, and its counter st
 ## Rules
 - Eat spores in your own color: +1 segment. Other colors: −1, but never below 1 and never fatal.
 - **Shooting is only possible during Free Fire (C), and it's free.** It doesn't cost length or points.
-  - A **body hit severs** the target where it was hit. It keeps its head and the segments before the hit, and everything from the hit point to the tail drops off as loose spores in its color.
+  - A **body hit severs** the target where it was hit. It keeps its head and the segments before the hit, and the struck segment and everything behind it are **destroyed for good** (a quick pop in its color, no spores left behind), so it has to rebuild from normal spores. A hit near the head takes off much more than a hit near the tail. Score already earned is never taken away.
   - A body hit never costs a life. A **head hit** costs a life (+5 if it was your shot).
   - Each shot can only hit once.
 - **Collisions:** the longer snake wins. The loser loses a life, and the winner loses length equal to the loser's (never below 1). Equal lengths: both lose a life.

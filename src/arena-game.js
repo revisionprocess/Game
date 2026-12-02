@@ -1929,18 +1929,18 @@
       return removed;
     }
 
-    // Cut a snake at body index k (k >= 1). Segments k..tail become loose spores of that snake's color.
+    // Cut a snake at body index k (k >= 1).
+    // Free Fire body hit: the struck segment and everything behind it are destroyed for good.
+    // Nothing drops as spores; the pop is decorative particles only (no collision, not collectible).
     function severAt(s, k) {
       if (k < 1 || k >= s.body.length) return 0;
-      const seen = new Set();
-      for (let i = k; i < s.body.length; i++) {
-        const b = s.body[i], key = b.y * COLS + b.x;
-        burst(b.x, b.y, s.pal.main, 3, 3);
-        if (seen.has(key) || OBSTACLE[key]) continue;   // stacked growth segments share a cell
-        seen.add(key);
-        dropSpore(b.x, b.y, s.color);
-      }
       const lost = s.body.length - k;
+      const per = Math.max(2, Math.min(6, Math.round(160 / lost)));   // keeps long tails within the particle budget
+      for (let i = k; i < s.body.length; i++) {
+        const b = s.body[i];
+        burst(b.x, b.y, s.pal.main, per, 3.2);
+        if ((i - k) % 3 === 0) burst(b.x, b.y, s.pal.light, 1, 1.5);
+      }
       s.body.length = k;
       s.from.length = Math.min(s.from.length, k);
       return lost;
@@ -2559,7 +2559,7 @@
         if (t.isHuman) { toast(`Head shot from ${sh.owner.pal.name}!`, sh.owner.pal.main); shakeMs = 300; }
         else if (sh.owner.isHuman) toast(`Head shot on ${t.pal.name}!`, sh.owner.pal.main);
       } else {
-        // body shot: sever at the struck segment; that segment and everything toward the tail drops as loose spores
+        // body shot: sever at the struck segment; that segment and everything toward the tail is destroyed (no spores)
         const lost = severAt(t, k);
         floatText(t.body[0].x, t.body[0].y - 0.8, `-${lost}`, '#ffb4a2');
         if (t.isHuman) { toast(`${sh.owner.pal.name} severed you! -${lost}`, sh.owner.pal.main); shakeMs = 260; }

@@ -83,5 +83,10 @@
     "version": 17,
     "date": "2026-12-02",
     "notes": "Golden key is worth +100 points"
+  },
+  {
+    "version": 18,
+    "date": "2026-12-02",
+    "notes": "Free Fire destroys severed segments for good (no spores)"
   }
 ]
