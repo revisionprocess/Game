@@ -1074,7 +1074,7 @@ console.log('\nArtwork, screens, sayings & the Red Castle');
     const red = d.snakes[0]; red.invMs = 0; red.lives = 4;
     d.setBody(red, [[20, 4], [20, 3], [20, 2]], 2); d.tick(); d.tick(); d.tick();
     out.bump = { lives: red.lives, state: red.state, head: red.body[0] && red.body[0].x + ',' + red.body[0].y };
-    // golden-white mushroom: +3 length, +10 points
+    // golden key: +3 length, +100 points
     d.setBody(red, [[d.CX, d.CY + 1], [d.CX, d.CY + 2], [d.CX, d.CY + 3]], 0); red.invMs = 1e9;
     const p0 = d.phaseSpores; d.tick();
     out.gw = { len: red.body.length, pts: d.phaseSpores - p0, gone: !d.powerAvailable };
@@ -1087,7 +1087,7 @@ console.log('\nArtwork, screens, sayings & the Red Castle');
   check('no next-phase prompt in Phase 10', !castle.p10.can, castle.p10);
   check('the castle interior is reachable along a winding route', castle.reach > 0 && castle.reach > castle.straight + 6, castle);
   check('castle walls are solid but bumping them doesn\'t kill', castle.bump.lives === 4 && castle.bump.state === 'alive', castle.bump);
-  check('golden-white mushroom: +3 length, +10 points', castle.gw.len === 6 && castle.gw.pts === 10 && castle.gw.gone, castle.gw);
+  check('golden key: +3 length, +100 points', castle.gw.len === 6 && castle.gw.pts === 100 && castle.gw.gone, castle.gw);
   const aiNav = await page.evaluate(() => {
     const d = G.debug; d.setRound(10); d.startMatch(); d.skipCountdown(); d.setNoAI(false); d.clearBombs(); d.bombTimer = 1e9;
     const h = d.snakes.find((s) => s.isHuman); d.freeze(h);

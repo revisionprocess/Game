@@ -78,5 +78,10 @@
     "version": 16,
     "date": "2026-12-01",
     "notes": "Golden key in the Red Castle; B becomes a persistent player-colored bomb trap"
+  },
+  {
+    "version": 17,
+    "date": "2026-12-02",
+    "notes": "Golden key is worth +100 points"
   }
 ]
